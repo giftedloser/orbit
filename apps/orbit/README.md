@@ -9,7 +9,11 @@
 
 <p align="center">A fast, local-first terminal for macOS and Windows.<br>GPU-rendered, written in Rust, on a terminal engine of its own. No accounts, no telemetry, no AI.</p>
 
+<p align="center">
+
 Part of [Univrs](../../README.md), with Moon and Reach.
+
+</p>
 
 <p align="center">
   <a href="#install"><b>Install</b></a> ·

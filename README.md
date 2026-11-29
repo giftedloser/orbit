@@ -9,7 +9,11 @@
 
 <p align="center">A fast, local-first terminal for macOS and Windows.<br>GPU-rendered, written in Rust, on a terminal engine of its own. No accounts, no telemetry, no AI.</p>
 
+<p align="center">
+
 Part of Univrs, with [Moon](https://github.com/giftedloser/moon) and [Reach](https://github.com/giftedloser/reach).
+
+</p>
 
 <p align="center">
   <a href="#install"><b>Install</b></a> ·
