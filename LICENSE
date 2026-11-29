@@ -1,0 +1,11 @@
+Copyright (c) 2026 LoserLabs LLC. All rights reserved.
+
+This repository is public so its source can be read. No license is granted to
+copy, modify, distribute or otherwise use this software or its source, in whole
+or in part, beyond what GitHub's Terms of Service allow for viewing and forking
+on GitHub.
+
+Third-party files keep their own licenses:
+
+- Geist, Geist Mono and Geist Serif fonts: kit/assets/fonts/OFL.txt
+- Phosphor icons: kit/assets/icons/LICENSE-phosphor

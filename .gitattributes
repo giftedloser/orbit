@@ -1,0 +1,10 @@
+# Line endings are LF everywhere, so shell scripts run and tests that embed
+# files see the same bytes on every system.
+* text=auto eol=lf
+
+*.icns binary
+*.ico binary
+*.jpg binary
+*.png binary
+*.ttf binary
+*.wasm binary

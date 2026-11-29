@@ -1,0 +1,61 @@
+[workspace]
+resolver = "2"
+members = [
+    "kit/core",
+    "kit/ui",
+    "apps/orbit/app",
+    "apps/orbit/cli",
+    "apps/orbit/pty",
+    "apps/orbit/vt",
+    "apps/orbit/web",
+]
+
+[workspace.package]
+version = "0.3.2"
+edition = "2021"
+license = "LicenseRef-AllRightsReserved"
+repository = "https://github.com/giftedloser/orbit"
+
+[workspace.dependencies]
+gpui = "0.2.2"
+alacritty_terminal = "0.26.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+anyhow = "1"
+dirs = "5"
+log = "0.4"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+opt-level = 3
+
+# What ships: release with whole-program LTO (smaller and a little faster;
+# slower to build).
+[profile.dist]
+inherits = "release"
+lto = "fat"
+
+# Release speed with symbols, for `sample` and other profilers:
+#   cargo build --profile profiling
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"
+
+# Windows test builds cross-compiled from macOS: GPUI only precompiles its
+# HLSL shaders on a Windows host (fxc.exe), so keep debug assertions on to
+# use its runtime shader path. Ship real Windows releases from a Windows host.
+[profile.cross-win]
+inherits = "release"
+debug-assertions = true
+lto = false
+codegen-units = 16
+
+[profile.dev]
+debug = 0
+
+[profile.dev.package."*"]
+opt-level = 2

@@ -1,0 +1,13 @@
+[package]
+name = "univrs-core"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+description = "The Univrs kit core: themes, colours, settings and fuzzy matching, shared by Orbit, Moon and Reach (no UI)."
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+dirs.workspace = true
+anyhow.workspace = true

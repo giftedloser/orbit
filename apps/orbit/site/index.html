@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>orbit-vt · the terminal engine behind Orbit</title>
+<meta name="description" content="A terminal engine written from scratch in Rust, with no dependencies, checked against alacritty by differential fuzzing. It runs in this page.">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="icon.png">
+<link rel="preload" href="fonts/GeistMono-Regular.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="backdrop" aria-hidden="true"></canvas>
+
+<header class="top">
+  <a class="brand" href="#top" aria-label="Orbit">
+    <img src="icon.png" alt="" width="26" height="26">
+    <span>Orbit</span><em>orbit-vt</em>
+  </a>
+  <nav aria-label="Sections">
+    <a href="#playground">Playground</a>
+    <a href="#proof">Proof</a>
+    <a href="#speed">Speed</a>
+    <a href="#inside">Inside</a>
+    <a class="source" href="https://github.com/giftedloser/univrs">Source</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <p class="kicker">The terminal engine behind Orbit</p>
+    <h1>Every byte a program prints,<br>turned into a screen you can check.</h1>
+    <p class="lede">
+      orbit-vt is a terminal emulator core written from scratch in Rust: parser, grid, scrollback,
+      reflow, selection and search, with no dependencies. The terminal below is not a recording
+      and not the app: it is that engine alone, compiled to WebAssembly, running in this tab.
+      <a href="#app">The app it powers</a> is pictured further down.
+    </p>
+  </section>
+
+  <section id="playground" class="playground" aria-label="Playground">
+    <div class="term-card" id="card">
+      <div class="term-bar">
+        <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="term-title" id="title">orbit-sh</span>
+        <span class="term-meta">
+          <span id="size" class="pill">80 × 24</span>
+        </span>
+      </div>
+      <div class="term-body" id="body" tabindex="0" role="application"
+           aria-label="Terminal. Type help and press Enter.">
+        <canvas id="term"></canvas>
+        <div class="loading" id="loading">loading 151 KiB of engine…</div>
+      </div>
+      <button class="grip" id="grip" aria-label="Drag to resize the terminal" title="Drag to resize">
+        <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M11 1 1 11M11 5 5 11M11 9 9 11" stroke="currentColor" stroke-width="1.2" fill="none" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <div class="chips" id="chips" role="group" aria-label="Run a command">
+      <button data-run="tour" class="primary">tour</button>
+      <button data-run="colors">colors</button>
+      <button data-run="text">text</button>
+      <button data-run="unicode">unicode</button>
+      <button data-run="tui">tui</button>
+      <button data-run="reflow">reflow</button>
+      <button data-run="bench">bench</button>
+      <button data-run="fuzz 5000">fuzz</button>
+      <button data-run="rain">rain</button>
+      <button data-run="false">false</button>
+    </div>
+
+    <dl class="live" aria-label="Live engine counters">
+      <div><dt>bytes parsed</dt><dd id="s-bytes">0</dd></div>
+      <div><dt>rows of history</dt><dd id="s-history">0</dd></div>
+      <div><dt>shared cell extras</dt><dd id="s-extras">1</dd></div>
+      <div><dt>wasm memory</dt><dd id="s-memory">–</dd></div>
+      <div><dt>invariants</dt><dd id="s-sound" class="good">hold</dd></div>
+    </dl>
+  </section>
+
+  <section id="app" class="app">
+    <div class="copy">
+      <h2>And this is Orbit</h2>
+      <p>
+        The app the engine was built for: a GPU-rendered terminal for macOS and Windows.
+        This is a capture of the real window, running a real shell on the engine above.
+        Panes float as cards, every command is a block that turns green or red by how it
+        ended, and plain output is coloured by meaning.
+      </p>
+    </div>
+    <figure>
+      <img src="app.png" width="1442" height="812" loading="lazy"
+           alt="The Orbit app on Windows: two panes side by side. The left shows a git log and a failed service check; the right shows a deploy script that finished in 3.4 seconds. A dithered planet is drawn behind the text.">
+      <figcaption>Orbit on Windows, built from this repository. The project in the picture is a demo; the app and everything it draws are not.</figcaption>
+    </figure>
+  </section>
+
+  <section class="facts" aria-label="At a glance">
+    <div><b>0</b><span>dependencies in the engine</span></div>
+    <div><b>16</b><span>bytes per cell, no pointers</span></div>
+    <div><b id="f-fuzz">2M</b><span>fuzz cases on every CI run</span></div>
+    <div><b>1.4–3.5×</b><span>alacritty_terminal's throughput</span></div>
+  </section>
+
+  <section id="proof" class="split">
+    <div class="copy">
+      <h2>Not “it seems to work”.<br>Checked.</h2>
+      <p>
+        A terminal engine has thousands of small behaviours and no specification that
+        covers them all. So orbit-vt is tested against one that has been right for years.
+      </p>
+      <p>
+        A generator produces byte streams: text in several scripts, every escape sequence
+        either engine understands, and plain garbage. Both engines get the same bytes and
+        must end on <em>identical</em> screens: every cell of screen and scrollback, the
+        cursor, the modes, every reply. A disagreement is shrunk to a few bytes and printed.
+      </p>
+      <p class="note">
+        That comparison runs orbit-vt in a compatibility mode that copies the oracle's known
+        bugs, so nothing has to be left out of the input. The mode Orbit ships is fuzzed
+        separately, against invariants, with resizes mixed in. Press <kbd>fuzz</kbd> above
+        to run that one on your own machine.
+      </p>
+    </div>
+    <div class="cards">
+      <article>
+        <h3>Differential</h3>
+        <p>Same bytes into orbit-vt and alacritty_terminal. Screens must match cell for cell.</p>
+        <code>tests/differential.rs</code>
+      </article>
+      <article>
+        <h3>Invariants</h3>
+        <p>The shipping mode: random streams and resizes, then every structural rule is checked.</p>
+        <code>tests/invariants.rs</code>
+      </article>
+      <article>
+        <h3>Reflow</h3>
+        <p>Resize through random sizes. Not one character may be lost or reordered.</p>
+        <code>tests/invariants.rs</code>
+      </article>
+      <article>
+        <h3>Divergences</h3>
+        <p>Every place orbit-vt differs from the oracle on purpose has a test that says why.</p>
+        <code>tests/divergences.rs</code>
+      </article>
+    </div>
+  </section>
+
+  <section class="found">
+    <h2>Where the two engines part ways</h2>
+    <p class="sub">
+      Running two engines on the same bytes shows exactly where they differ. These are the
+      places orbit-vt deliberately does something different from alacritty_terminal 0.26 and the
+      vte 0.15 parser under it, each reduced by the fuzzer to a handful of bytes. Most are
+      small; a few are judgement calls about what a terminal should do. They are
+      <a href="https://github.com/giftedloser/univrs/blob/main/apps/orbit/docs/upstream-reports.md">written up for both projects</a>,
+      because the right place for a fix is upstream.
+    </p>
+    <table>
+      <thead><tr><th>Input</th><th>alacritty_terminal 0.26</th><th>orbit-vt</th></tr></thead>
+      <tbody>
+        <tr><td><code>CSI 8 P</code> near the right edge</td><td>erases cells to the <em>left</em> of the cursor</td><td>deletes only at and right of the cursor</td></tr>
+        <tr><td><code>CSI 1 J</code> on the second row</td><td>leaves the first row as it was</td><td>clears it</td></tr>
+        <tr><td><code>CSI B</code>, <code>CSI G</code> in origin mode</td><td>adds the region offset twice; the cursor jumps</td><td>moves by exactly what was asked</td></tr>
+        <tr><td>A UTF-8 character split across two reads</td><td>prints it; the character after it is lost</td><td>prints both</td></tr>
+        <tr><td><code>DCS</code> carrying UTF-8, such as 本</td><td>ends the string at byte <code>9C</code> mid-character</td><td>ends it at the terminator</td></tr>
+        <tr><td><code>CSI = 5 u</code> then <code>CSI ? u</code></td><td>reports keyboard flags 0</td><td>reports 5</td></tr>
+        <tr><td><code>CSI 2 J</code> on an empty screen</td><td>adds a blank line to scrollback</td><td>adds nothing</td></tr>
+        <tr><td><code>CSI 20 h</code> then a line feed</td><td>ignores the mode</td><td>returns the carriage too</td></tr>
+        <tr><td>Title containing one bad byte</td><td>the title is discarded</td><td>keeps it, with a replacement character</td></tr>
+        <tr><td>Insert or delete on a wrapped row</td><td>the “this row wraps” mark travels mid-row</td><td>the mark stays on the row's last cell</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section id="speed" class="speed">
+    <div class="copy">
+      <h2>Faster than the engine it replaced</h2>
+      <p>
+        Text never goes through the state machine a byte at a time: runs of printable
+        ASCII are found sixteen bytes at once with SSE2 or NEON and written straight into
+        cells. A cell is sixteen bytes of plain data, so scrolling and erasing are
+        <code>memcpy</code> and <code>memset</code>, and a row remembers how much of it
+        is in use so the empty part is never touched.
+      </p>
+      <p class="note" id="bench-note">
+        Native build, the same bytes through both engines, best of seven.
+        Intel Core Ultra 7 255H, Windows 11. Run <kbd>bench</kbd> above to add your browser.
+      </p>
+    </div>
+    <div class="chart" id="chart" role="img" aria-label="Throughput in MiB per second, orbit-vt against alacritty_terminal"></div>
+  </section>
+
+  <section id="inside" class="inside">
+    <h2>Inside</h2>
+    <div class="grid3">
+      <article>
+        <h3>A cell is sixteen bytes</h3>
+        <div class="cell-diagram" aria-label="Cell layout">
+          <span style="--w:4">char<small>4</small></span>
+          <span style="--w:4">fg<small>4</small></span>
+          <span style="--w:4">bg<small>4</small></span>
+          <span style="--w:2">flags<small>2</small></span>
+          <span style="--w:2" class="hot">extra<small>2</small></span>
+        </div>
+        <p>
+          What a cell rarely has (combining marks, a hyperlink, an underline colour, a prompt
+          mark) is interned in a side table and the cell holds a 16-bit handle. A thousand cells
+          under one link share one entry. Rows are flat memory, so they move without reference
+          counting.
+        </p>
+      </article>
+      <article>
+        <h3>Command blocks are part of the engine</h3>
+        <p>
+          Shell integration marks (OSC 133) are parsed by the engine itself and stored on the
+          prompt's last cell. They scroll, re-wrap and get erased with the text. The app that
+          used to scan the byte stream for them and smuggle them through as invisible
+          characters no longer has to.
+        </p>
+      </article>
+      <article>
+        <h3>The whole stack is Orbit's</h3>
+        <ol class="stack">
+          <li><b>orbit-pty</b> starts the shell: ConPTY on Windows, openpty on Unix</li>
+          <li><b>orbit-vt</b> turns its bytes into a grid</li>
+          <li><b>Orbit</b> draws the grid on the GPU</li>
+        </ol>
+        <p>Three blocking threads per pane, no event loop to register with, no async runtime.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>
+    Orbit is © 2026 LoserLabs LLC, all rights reserved. Geist, Geist Mono and Geist Serif by Vercel (SIL Open Font License).
+    alacritty_terminal is the oracle orbit-vt is tested against. An engine that has been right for
+    years is the only reason a new one could be checked this thoroughly.
+  </p>
+</footer>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>

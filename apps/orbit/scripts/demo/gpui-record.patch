@@ -1,0 +1,27 @@
+--- gpui-0.2.2/src/platform/mac/window.rs	2006-07-23 19:21:28
++++ gpui-0.2.2/src/platform/mac/window.rs	2026-11-02 10:53:16
+@@ -476,10 +476,11 @@
+     fn start_display_link(&mut self) {
+         self.stop_display_link();
+         unsafe {
+-            if !self
+-                .native_window
+-                .occlusionState()
+-                .contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
++            if std::env::var_os("ORBIT_RECORD").is_none()
++                && !self
++                    .native_window
++                    .occlusionState()
++                    .contains(NSWindowOcclusionState::NSWindowOcclusionStateVisible)
+             {
+                 return;
+             }
+@@ -1915,7 +1916,7 @@
+         {
+             lock.move_traffic_light();
+             lock.start_display_link();
+-        } else {
++        } else if std::env::var_os("ORBIT_RECORD").is_none() {
+             lock.stop_display_link();
+         }
+     }

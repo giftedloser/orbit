@@ -1,0 +1,16 @@
+[package]
+name = "orbit-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The orbit command: everyday system commands restyled, orbit snap for SVG captures, and opening folders in Orbit."
+
+[[bin]]
+name = "orbit"
+path = "src/main.rs"
+
+[dependencies]
+# For `orbit snap`: a real pseudoterminal and Orbit's own terminal engine.
+orbit-pty = { path = "../pty" }
+orbit-vt = { path = "../vt" }

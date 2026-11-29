@@ -1,0 +1,32 @@
+# Build output
+target/
+dist/
+
+# Local scratch
+_reference/
+.claude/
+
+# Real connections and exported libraries
+*.rdp
+reach-library*
+reach-backup*
+
+# Logs and secrets
+scripts/private-patterns.txt
+*.log
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.rs.bk
+*~
+Thumbs.db
+Desktop.ini

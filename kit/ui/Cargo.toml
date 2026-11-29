@@ -1,0 +1,19 @@
+[package]
+name = "univrs-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The Univrs kit interface: palette, controls, icons, input, menus and backdrops, shared by Orbit, Moon and Reach."
+
+[dependencies]
+gpui.workspace = true
+log.workspace = true
+univrs-core = { path = "../core" }
+image = { version = "0.25", default-features = false }
+unicode-segmentation = "1"
+
+[target.'cfg(windows)'.dependencies]
+# The versions Moon already uses, so nothing new is built.
+raw-window-handle = "0.6"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
