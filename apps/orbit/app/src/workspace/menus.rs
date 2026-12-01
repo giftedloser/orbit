@@ -223,13 +223,13 @@ impl Workspace {
 
         if let Some(url) = link {
             let open = url.clone();
-            e.push(item(
-                "Open Link",
-                Some(Icon::Plug),
-                None,
-                cx,
-                move |_, _, cx| open_link(&open, cx),
-            ));
+            let label = match crate::terminal::hints::link_action(&url) {
+                crate::terminal::hints::LinkAction::Reveal(_) => REVEAL,
+                _ => "Open Link",
+            };
+            e.push(item(label, Some(Icon::Plug), None, cx, move |_, _, cx| {
+                open_link(&open, cx)
+            }));
             e.push(item(
                 "Copy Link",
                 Some(Icon::Copy),

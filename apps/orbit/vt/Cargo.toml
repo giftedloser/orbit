@@ -3,6 +3,7 @@ name = "orbit-vt"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "Orbit's terminal engine: VT parser, grid, scrollback, reflow, selection and search. No dependencies."
 keywords = ["terminal", "vt100", "ansi", "parser", "emulator"]

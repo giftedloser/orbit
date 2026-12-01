@@ -62,7 +62,19 @@ pub fn path() -> PathBuf {
 }
 
 pub fn load() -> Option<SavedSession> {
-    let text = std::fs::read_to_string(path()).ok()?;
+    load_from(&path())
+}
+
+/// Read a saved session. It holds recent scrollback from every pane, so a
+/// file from before sessions were written owner-only (0600 on Unix) is
+/// tightened here, when it is read, not only at the next save.
+fn load_from(path: &std::path::Path) -> Option<SavedSession> {
+    if let Err(e) = univrs_core::paths::make_private(path) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            log::warn!("making session.json private: {e}");
+        }
+    }
+    let text = std::fs::read_to_string(path).ok()?;
     let s: SavedSession = serde_json::from_str(&text).ok()?;
     (s.version == 1).then_some(s)
 }
@@ -229,5 +241,40 @@ fn save_node(node: &PaneNode, cx: &gpui::App) -> SavedNode {
             ratios: ratios.clone(),
             children: children.iter().map(|c| save_node(c, cx)).collect(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_session_file_is_made_private_when_read() {
+        let dir = std::env::temp_dir().join(format!("orbit-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.json");
+        let empty = SavedSession {
+            version: 1,
+            windows: Vec::new(),
+        };
+        // Written the old way: whatever the umask gave it.
+        std::fs::write(&path, serde_json::to_string(&empty).unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert!(load_from(&path) == Some(empty));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // No file: nothing to load, nothing created.
+        let missing = dir.join("missing.json");
+        assert!(load_from(&missing).is_none());
+        assert!(!missing.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

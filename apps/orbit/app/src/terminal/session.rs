@@ -115,6 +115,17 @@ pub enum TerminalEvent {
     TitleChanged,
     Bell,
     Exited,
+    /// A program set the clipboard (OSC 52), with this many characters.
+    ClipboardSet(usize),
+}
+
+/// The notice shown when a program sets the clipboard: it can swap what
+/// you paste next, so it never happens silently.
+pub fn clipboard_notice(chars: usize) -> String {
+    format!(
+        "A program copied {chars} character{} to the clipboard",
+        if chars == 1 { "" } else { "s" }
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,10 +253,14 @@ impl Terminal {
             SessionKind::Local => local_program(&settings.shell),
             SessionKind::Host(_) => String::new(),
         };
+        // Every session gets its own nonce, hooks or not: OSC 133 marks
+        // without it (from an SSH host, or anything a program prints) never
+        // become command blocks.
+        let nonce = super::integration::new_nonce();
         let shell = match &kind {
             SessionKind::Local => {
                 let extra = if settings.terminal.shell_integration {
-                    super::integration::apply(&mut env, &local_program(&settings.shell))
+                    super::integration::apply(&mut env, &local_program(&settings.shell), &nonce)
                 } else {
                     vec![]
                 };
@@ -278,6 +293,7 @@ impl Terminal {
 
         let mut term = Term::new(term_config(settings), dims.lines, dims.cols);
         term.set_cell_pixels(dims.cell_w.round() as u16, dims.cell_h.round() as u16);
+        term.set_shell_nonce(Some(nonce));
         // Replay a saved session's scrollback before the shell says anything.
         if let Some(text) = restore.filter(|t| !t.is_empty()) {
             term.advance(text.as_bytes());
@@ -367,7 +383,9 @@ impl Terminal {
                     dirty = true;
                 }
                 TermEvent::Vt(VtEvent::ClipboardStore(text)) => {
+                    let chars = text.chars().count();
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    cx.emit(TerminalEvent::ClipboardSet(chars));
                 }
                 TermEvent::Vt(VtEvent::ClipboardLoad {
                     clipboard,
@@ -459,9 +477,7 @@ impl Terminal {
         let bracketed = self.mode().contains(Mode::BRACKETED_PASTE);
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         if bracketed {
-            // Strip any paste-end sequence inside the text so it cannot escape.
-            let clean = text.replace("\x1b[201~", "");
-            self.input(format!("\x1b[200~{clean}\x1b[201~").into_bytes());
+            self.input(bracketed_paste(&text).into_bytes());
         } else {
             self.input(text.into_bytes());
         }
@@ -796,6 +812,7 @@ fn local_shell(s: &univrs_core::settings::ShellSettings, extra: Vec<String>) -> 
 /// Run a host's client through the login shell on Unix so PATH (Homebrew
 /// `mosh`, etc.) matches what the user gets in a normal terminal.
 fn host_shell(host: &Host) -> anyhow::Result<Shell> {
+    host.validate().map_err(anyhow::Error::msg)?;
     let (prog, args) = host.command_line();
     if prog.is_empty() {
         anyhow::bail!("This host has no command to run");
@@ -835,6 +852,69 @@ fn which(exe: &str) -> Option<PathBuf> {
             .map(|p| p.join(exe))
             .find(|p| p.is_file())
     })
+}
+
+/// Pasted text wrapped for bracketed paste mode. Every ESC (U+001B) and C1
+/// CSI (U+009B) is removed first, so nothing in the text can end the paste
+/// early, however it is spelled or nested (`ESC[20` `ESC[201~` `1~` would
+/// rebuild `ESC[201~` after a one-pass removal of the end sequence).
+pub fn bracketed_paste(text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .filter(|&c| c != '\u{1b}' && c != '\u{9b}')
+        .collect();
+    format!("\x1b[200~{clean}\x1b[201~")
+}
+
+#[cfg(test)]
+mod clipboard_tests {
+    use super::clipboard_notice;
+
+    #[test]
+    fn the_notice_counts_what_was_copied() {
+        assert_eq!(
+            clipboard_notice(1),
+            "A program copied 1 character to the clipboard"
+        );
+        assert_eq!(
+            clipboard_notice(42),
+            "A program copied 42 characters to the clipboard"
+        );
+    }
+}
+
+#[cfg(test)]
+mod paste_tests {
+    use super::bracketed_paste;
+
+    #[test]
+    fn a_nested_paste_end_cannot_escape() {
+        let out = bracketed_paste("\x1b[20\x1b[201~1~ rm -rf ~");
+        assert_eq!(out, "\x1b[200~[20[201~1~ rm -rf ~\x1b[201~");
+        assert_eq!(out.matches("\x1b[201~").count(), 1);
+        assert!(out.ends_with("\x1b[201~"));
+    }
+
+    #[test]
+    fn only_the_wrapper_has_escapes() {
+        for text in [
+            "\x1b[201~",
+            "\u{9b}201~ whoami\r",
+            "\x1b\x1b[201~[201~",
+            "a\x1b]0;x\x07b",
+        ] {
+            let out = bracketed_paste(text);
+            let inner = &out["\x1b[200~".len()..out.len() - "\x1b[201~".len()];
+            assert!(!inner.contains(['\u{1b}', '\u{9b}']), "{text:?} → {out:?}");
+        }
+    }
+
+    #[test]
+    fn ordinary_text_is_untouched() {
+        // Û is C3 9B in UTF-8: only the control character goes, not the byte.
+        let text = "Ûber 世界 🚀\tcafé\r";
+        assert_eq!(bracketed_paste(text), format!("\x1b[200~{text}\x1b[201~"));
+    }
 }
 
 #[cfg(test)]

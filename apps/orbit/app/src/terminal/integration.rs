@@ -30,12 +30,15 @@ pub fn dir() -> Option<&'static PathBuf> {
         for (rel, body) in FILES {
             let path = dir.join(rel);
             if std::fs::read_to_string(&path).ok().as_deref() == Some(*body) {
+                // Written before these were kept private: tighten it.
+                let _ = univrs_core::paths::make_private(&path);
                 continue;
             }
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent).ok()?;
             }
-            if let Err(e) = univrs_core::paths::write_atomic(&path, body) {
+            // Your shell runs these at startup: only you may read or change them.
+            if let Err(e) = univrs_core::paths::write_private(&path, body) {
                 log::warn!("shell integration: {e}");
                 return None;
             }
@@ -45,11 +48,34 @@ pub fn dir() -> Option<&'static PathBuf> {
     .as_ref()
 }
 
+/// A fresh secret for one shell session: 128 random bits as hex. The hooks
+/// put it in every OSC 133 mark they send, and the session's terminal
+/// ignores marks without it, so program output can't forge command blocks.
+pub fn new_nonce() -> String {
+    let mut b = [0u8; 16];
+    if getrandom::fill(&mut b).is_err() {
+        // std seeds every RandomState from the system's random source.
+        use std::hash::{BuildHasher, Hasher};
+        for half in b.chunks_mut(8) {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write_u128(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_nanos()),
+            );
+            half.copy_from_slice(&h.finish().to_le_bytes());
+        }
+    }
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 /// Prepare a local shell launch: set environment variables and return any
 /// extra arguments for the shell. `program` is the shell that will run
-/// (empty = the login shell).
-pub fn apply(env: &mut HashMap<String, String>, program: &str) -> Vec<String> {
+/// (empty = the login shell). `nonce` goes to the hooks, which take it out
+/// of the environment again so programs the shell runs don't inherit it.
+pub fn apply(env: &mut HashMap<String, String>, program: &str, nonce: &str) -> Vec<String> {
     let Some(dir) = dir() else { return vec![] };
+    env.insert("ORBIT_NONCE".into(), nonce.into());
     let name = if program.trim().is_empty() {
         std::env::var("SHELL").unwrap_or_default()
     } else {

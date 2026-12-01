@@ -405,7 +405,9 @@ pub fn write(s: &StudioSettings) {
     for (file, body) in scripts(s) {
         let path = dir.join(file);
         if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
-            let _ = univrs_core::paths::write_atomic(&path, &body);
+            let _ = univrs_core::paths::write_private(&path, &body);
+        } else {
+            let _ = univrs_core::paths::make_private(&path);
         }
     }
 }

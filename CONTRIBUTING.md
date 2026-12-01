@@ -95,7 +95,9 @@ apps/orbit/scripts/bundle-macos.sh && apps/orbit/scripts/make-dmg.sh   # → dis
 scripts\package.ps1                # → dist\Orbit-<version>-windows-x64-setup.exe
 ```
 
-`package.ps1` needs [Inno Setup 6](https://jrsoftware.org/isinfo.php). It reads the
+`package.ps1` needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) and [cargo-about](https://github.com/EmbarkStudios/cargo-about)
+(`cargo install --locked cargo-about@0.9.3`), which writes the THIRD-PARTY-NOTICES.txt
+each installer carries (see `about.toml`). It reads the
 version from `Cargo.toml` and keeps your user folder's path out of the binaries.
 
 ## Measuring performance

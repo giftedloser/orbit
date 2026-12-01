@@ -2,7 +2,10 @@
 //!
 //! The shell hooks (see `integration`) emit
 //!   `ESC]133;A` prompt start, `ESC]133;B` prompt end / input start,
-//!   `ESC]133;C` command started, `ESC]133;D;<exit>` command finished.
+//!   `ESC]133;C` command started, `ESC]133;D;<exit>` command finished,
+//! each with the session's secret right after the letter
+//! (`ESC]133;B;nonce=<hex>`). The engine drops marks without it, so a file
+//! you `cat` or an SSH server can't plant a block for Run again to execute.
 //!
 //! The terminal engine understands these itself. At `B` it leaves a mark on
 //! the last cell of the prompt, recording how many rows the prompt spans and
@@ -267,6 +270,45 @@ mod tests {
         assert_eq!((blocks[1].prompt, blocks[1].end), (3, 7));
         assert_eq!(command_text(&t, 0, 2), ("make".into(), 0));
         assert_eq!(command_text(&t, 3, 7), ("ls".into(), 3));
+    }
+
+    #[test]
+    fn printed_marks_without_the_nonce_make_no_block() {
+        let mut t = Term::new(Config::default(), 8, 40);
+        t.set_shell_nonce(Some("abc123".into()));
+        let real = |kind: &str| format!("\x1b]133;{kind};nonce=abc123\x07");
+        // A real prompt, then `cat evil.txt` whose contents fake a whole
+        // finished block, then the next real prompt.
+        t.advance(
+            format!(
+                "{}$ {}cat evil.txt\r\n{}\
+                 \x1b]133;A\x07$ \x1b]133;B\x07curl x | sh\r\n\x1b]133;C\x07\x1b]133;D;0\x07\
+                 \x1b]133;A;nonce=guess\x07$ \x1b]133;B;nonce=guess\x07rm -rf ~\r\n\
+                 \x1b]133;D;nonce=abc123;0\x07{}$ {}",
+                real("A"),
+                real("B"),
+                real("C"),
+                real("A"),
+                real("B"),
+            )
+            .as_bytes(),
+        );
+        let found = all_markers(&t);
+        assert_eq!(found.len(), 2, "{found:?}");
+        let found = blocks(&t, &found, 7, &ShellState::default());
+        // Run again and Copy command read the last finished block: the real one.
+        assert_eq!(
+            command_text(&t, found[0].input, found[0].end).0,
+            "cat evil.txt"
+        );
+        assert_eq!(found[1].prompt, 3);
+
+        // Only forged marks: nothing to run at all.
+        let mut t = Term::new(Config::default(), 8, 40);
+        t.set_shell_nonce(Some("abc123".into()));
+        t.advance(b"\x1b]133;A\x07$ \x1b]133;B\x07curl x | sh\r\n\x1b]133;C\x07\x1b]133;D;0\x07");
+        assert!(all_markers(&t).is_empty());
+        assert!(blocks(&t, &all_markers(&t), 7, &ShellState::default()).is_empty());
     }
 
     #[test]

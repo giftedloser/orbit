@@ -3,6 +3,7 @@ name = "orbit-pty"
 version = "0.1.0"
 edition = "2021"
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "Start a program on a pseudoterminal: ConPTY on Windows, openpty on Unix. Blocking I/O, no async runtime."
 keywords = ["pty", "conpty", "terminal", "tty"]

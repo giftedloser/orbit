@@ -5,7 +5,7 @@ pub mod context_menu;
 mod dialog_ui;
 mod dialogs;
 mod herdr_panel;
-mod menus;
+pub(crate) mod menus;
 mod overview;
 mod palette;
 pub mod panes;
@@ -1968,13 +1968,23 @@ impl Workspace {
             }
             String::from_utf8_lossy(&out).into_owned()
         };
-        if let Some(rest) = url.strip_prefix("ssh://") {
-            let host = palette::parse_target(rest.trim_end_matches('/'));
-            self.open_host(host, window, cx);
-        } else if let Some(rest) = url.strip_prefix("telnet://") {
-            let mut host = palette::parse_target(rest.trim_end_matches('/'));
-            host.protocol = univrs_core::hosts::Protocol::Telnet;
-            self.open_host(host, window, cx);
+        let link_host = |rest: &str, protocol| {
+            univrs_core::hosts::parse_target(rest.trim_end_matches('/')).map(|mut h| {
+                h.protocol = protocol;
+                h
+            })
+        };
+        let host = if let Some(rest) = url.strip_prefix("ssh://") {
+            Some(link_host(rest, univrs_core::hosts::Protocol::Ssh))
+        } else {
+            url.strip_prefix("telnet://")
+                .map(|rest| link_host(rest, univrs_core::hosts::Protocol::Telnet))
+        };
+        if let Some(host) = host {
+            match host {
+                Ok(host) => self.open_host(host, window, cx),
+                Err(e) => self.toast(e, true, cx),
+            }
         } else {
             // file:// URLs (Finder) or plain paths (command line, Explorer).
             let path = match url.strip_prefix("file://") {
@@ -2531,14 +2541,160 @@ fn is_password_prompt(line: &str) -> bool {
     l.ends_with(':') && l.contains("password") && !l.contains("passphrase")
 }
 
+/// The `user@host` in OpenSSH's own password prompts, and nothing else
+/// (not `sudo`'s, not text a server prints): `user@host's password:` for
+/// password sign-in, and `(user@host) Password:` for keyboard-interactive
+/// (PAM) sign-in.
+fn ssh_prompt_who(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    let who = match line.strip_suffix("'s password:") {
+        Some(who) => who,
+        None => line
+            .strip_prefix('(')
+            .and_then(|l| l.strip_suffix(") Password:"))?,
+    };
+    let (user, host) = who.rsplit_once('@')?;
+    let plain = |s: &str| !s.is_empty() && !s.chars().any(|c| c.is_whitespace() || c.is_control());
+    (plain(user) && plain(host)).then_some((user, host))
+}
+
+/// Who a saved password belongs to: the connection's protocol, and for
+/// SSH and mosh the user and host OpenSSH names in its prompt.
+#[derive(Clone, Debug)]
+struct PasswordFor {
+    protocol: univrs_core::hosts::Protocol,
+    user: String,
+    host: String,
+}
+
+impl PasswordFor {
+    fn of(host: &Host) -> Self {
+        let name = if host.host.trim().is_empty() {
+            &host.name
+        } else {
+            &host.host
+        };
+        // With no user set, ssh signs in as the local account.
+        let user = match host.user.trim() {
+            "" => std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_default(),
+            u => u.to_string(),
+        };
+        Self {
+            protocol: host.protocol,
+            user,
+            host: name
+                .trim()
+                .trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_string(),
+        }
+    }
+
+    /// The prompt a saved password is typed at. For SSH and mosh, only
+    /// OpenSSH's prompt naming this connection's own user and host: a
+    /// program can print `someone@elsewhere's password:` too. ssh
+    /// lowercases the host it prints; the user must match as given
+    /// (ignoring case on Windows, whose account names do).
+    fn wants(&self, line: &str) -> bool {
+        use univrs_core::hosts::Protocol;
+        match self.protocol {
+            Protocol::Ssh | Protocol::Mosh => {
+                let Some((user, host)) = ssh_prompt_who(line) else {
+                    return false;
+                };
+                let same_user =
+                    user == self.user || (cfg!(windows) && user.eq_ignore_ascii_case(&self.user));
+                !self.user.is_empty()
+                    && !self.host.is_empty()
+                    && same_user
+                    && host.eq_ignore_ascii_case(&self.host)
+            }
+            _ => is_password_prompt(line),
+        }
+    }
+}
+
+/// What the saved password does at one look at the terminal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PasswordStep {
+    /// Not at this connection's password prompt.
+    NotAsked,
+    /// At the prompt, nothing to do (already typed, waiting to see).
+    Hold,
+    /// Type the saved password now.
+    Type,
+    /// Asked again after typing: the password was refused. Hand over.
+    Rejected,
+}
+
+/// The saved-password half of the login flow, apart from the terminal so
+/// it can be tested: typed once, only at this connection's own prompt,
+/// and never after a shell prompt mark has appeared (by then you are
+/// signed in, and a `password:` is `sudo`'s or a program's).
+#[derive(Debug)]
+struct PasswordAutotype {
+    target: PasswordFor,
+    prompts_at_start: u64,
+    signed_in: bool,
+    sent: Option<std::time::Instant>,
+}
+
+impl PasswordAutotype {
+    fn new(target: PasswordFor, prompts_at_start: u64) -> Self {
+        Self {
+            target,
+            prompts_at_start,
+            signed_in: false,
+            sent: None,
+        }
+    }
+
+    fn look(
+        &mut self,
+        line: &str,
+        prompts: u64,
+        quiet: bool,
+        now: std::time::Instant,
+    ) -> PasswordStep {
+        self.signed_in |= prompts > self.prompts_at_start;
+        if self.signed_in || !self.target.wants(line) {
+            return PasswordStep::NotAsked;
+        }
+        match self.sent {
+            None => PasswordStep::Type,
+            Some(at)
+                if quiet && now.saturating_duration_since(at) > Duration::from_millis(1500) =>
+            {
+                // Never again for this connection.
+                self.sent = Some(now + Duration::from_secs(3600));
+                PasswordStep::Rejected
+            }
+            Some(_) => PasswordStep::Hold,
+        }
+    }
+
+    /// The password was typed (or found missing, which was said): once.
+    fn typed(&mut self, now: std::time::Instant) {
+        self.sent = Some(now);
+    }
+
+    /// Nothing more for the password to do.
+    fn finished(&self) -> bool {
+        self.signed_in || self.sent.is_some()
+    }
+}
+
 fn is_username_prompt(line: &str) -> bool {
     let l = line.trim_end().to_lowercase();
     l.ends_with("login:") || l.ends_with("username:") || l.ends_with("user name:")
 }
 
 /// After connecting to a host: type the username and saved password at
-/// their prompts (once each), then run the host's "after connecting"
-/// snippet once the session is past any login prompt and quiet.
+/// their prompts (once each; `PasswordAutotype` says when for the
+/// password), then run the host's "after connecting" snippet once the
+/// session is past any login prompt and quiet.
 fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace>) {
     let on_connect = host.on_connect.trim().to_string();
     let user = matches!(
@@ -2553,10 +2709,11 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
         return;
     }
     let weak = pane.downgrade();
+    let prompts_at_start = pane.read(cx).terminal.read(cx).term.lock().prompts_seen();
+    let mut pw = PasswordAutotype::new(PasswordFor::of(&host), prompts_at_start);
     cx.spawn(async move |this, cx| {
         let start = std::time::Instant::now();
         let mut user_sent = user.is_none();
-        let mut pw_sent: Option<std::time::Instant> = None;
         let mut snippet_sent = on_connect.is_empty();
         let mut password = None;
         while start.elapsed() < Duration::from_secs(90) {
@@ -2564,9 +2721,10 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
                 .timer(Duration::from_millis(120))
                 .await;
             let Some(pane) = weak.upgrade() else { return };
-            let Ok((line, last_output, exited)) = pane.update(cx, |v, cx| {
+            let Ok((line, last_output, exited, prompts)) = pane.update(cx, |v, cx| {
                 let t = v.terminal.read(cx);
-                (t.cursor_line(), t.last_output, t.exited)
+                let prompts = t.term.lock().prompts_seen();
+                (t.cursor_line(), t.last_output, t.exited, prompts)
             }) else {
                 return;
             };
@@ -2585,43 +2743,51 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
                 user_sent = true;
                 continue;
             }
-            if is_password_prompt(&line) {
-                match (&password_id, pw_sent) {
-                    (Some(id), None) => {
-                        if password.is_none() {
-                            // Keychain reads can wait on a system prompt: never
-                            // on the UI thread.
-                            let id = id.clone();
-                            password = cx
-                                .background_executor()
-                                .spawn(async move { crate::secrets::get(&id) })
-                                .await;
-                            // The pane may have moved on while the credential store was open.
-                            if !pane.read_with(cx, |v, cx| {
+            match pw.look(&line, prompts, quiet, std::time::Instant::now()) {
+                PasswordStep::NotAsked => {}
+                PasswordStep::Hold => continue,
+                PasswordStep::Type => {
+                    let Some(id) = &password_id else { continue };
+                    if password.is_none() {
+                        // Keychain reads can wait on a system prompt: never
+                        // on the UI thread.
+                        let id = id.clone();
+                        password = cx
+                            .background_executor()
+                            .spawn(async move { crate::secrets::get(&id) })
+                            .await;
+                        // The pane may have moved on while the credential
+                        // store was open, or drawn a shell prompt.
+                        if !pane
+                            .read_with(cx, |v, cx| {
                                 let terminal = v.terminal.read(cx);
                                 !terminal.exited
                                     && terminal.last_output == last_output
                                     && terminal.cursor_line() == line
-                            }).unwrap_or(false) {
-                                continue;
-                            }
+                                    && terminal.term.lock().prompts_seen() == prompts
+                            })
+                            .unwrap_or(false)
+                        {
+                            continue;
                         }
-                        match &password {
-                            Some(pw) => write(cx, pw),
-                            None => {
-                                let _ = this.update(cx, |w, cx| {
-                                    w.toast(
-                                        "No saved password found for this host. Type it in, or save it again in Edit Host.",
-                                        true,
-                                        cx,
-                                    )
-                                });
-                            }
-                        }
-                        pw_sent = Some(std::time::Instant::now());
                     }
-                    (Some(_), Some(at)) if at.elapsed() > Duration::from_millis(1500) && quiet => {
-                        // Asked again: the saved password was refused. Hand over.
+                    match &password {
+                        Some(pw) => write(cx, pw),
+                        None => {
+                            let _ = this.update(cx, |w, cx| {
+                                w.toast(
+                                    "No saved password found for this host. Type it in, or save it again in Edit Host.",
+                                    true,
+                                    cx,
+                                )
+                            });
+                        }
+                    }
+                    pw.typed(std::time::Instant::now());
+                    continue;
+                }
+                PasswordStep::Rejected => {
+                    if password_id.is_some() {
                         let _ = this.update(cx, |w, cx| {
                             w.toast(
                                 "The saved password was rejected. Type it in, then update it in Edit Host.",
@@ -2629,12 +2795,10 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
                                 cx,
                             )
                         });
-                        password = None;
-                        pw_sent = Some(std::time::Instant::now() + Duration::from_secs(3600));
                     }
-                    _ => {}
+                    password = None;
+                    continue;
                 }
-                continue;
             }
             if !snippet_sent && quiet && !is_username_prompt(&line) {
                 let _ = pane.update(cx, |v, cx| {
@@ -2644,7 +2808,7 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
                 });
                 snippet_sent = true;
             }
-            if snippet_sent && (password_id.is_none() || pw_sent.is_some()) && user_sent {
+            if snippet_sent && (password_id.is_none() || pw.finished()) && user_sent {
                 return;
             }
         }
@@ -2999,6 +3163,16 @@ impl Render for Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+    use univrs_core::hosts::Protocol;
+
+    fn ssh(user: &str, host: &str) -> PasswordFor {
+        PasswordFor {
+            protocol: Protocol::Ssh,
+            user: user.into(),
+            host: host.into(),
+        }
+    }
 
     #[test]
     fn login_prompts() {
@@ -3008,8 +3182,174 @@ mod tests {
             "Enter passphrase for key '/Users/x/.ssh/id':"
         ));
         assert!(!is_password_prompt("password reset complete"));
+        // SSH: only OpenSSH's own prompt, for this connection.
+        assert!(ssh("admin", "10.0.4.21").wants("admin@10.0.4.21's password: "));
+        let mosh = PasswordFor {
+            protocol: Protocol::Mosh,
+            ..ssh("me", "my.host")
+        };
+        assert!(mosh.wants("me@my.host's password:"));
+        assert!(ssh("a@corp.example", "host").wants("a@corp.example@host's password:"));
+        // ssh prints the host lowercased.
+        assert!(ssh("admin", "Core-SW01.Example").wants("admin@core-sw01.example's password:"));
+        // Keyboard-interactive (PAM), as OpenSSH labels it.
+        assert!(ssh("admin", "10.0.4.21").wants("(admin@10.0.4.21) Password: "));
+        let any = ssh("admin", "host");
+        assert!(!any.wants("(admin) Password:"));
+        assert!(!any.wants("(admin@host) Verification code:"));
+        assert!(!any.wants("note (admin@host) Password:"));
+        for not_ssh in [
+            "[sudo] password for admin:",
+            "Password:",
+            "Enter password:",
+            "Please re-enter your password:",
+            "note: admin@host's password: is what ssh asks",
+            "@host's password:",
+            "admin@'s password:",
+            "admin@host's Password:",
+        ] {
+            assert!(!any.wants(not_ssh), "{not_ssh}");
+        }
+        // Nothing to compare with: never typed.
+        assert!(!ssh("", "host").wants("admin@host's password:"));
+        assert!(!ssh("admin", "").wants("admin@host's password:"));
+        // Telnet and serial log in at the device's own prompt.
+        let telnet = PasswordFor {
+            protocol: Protocol::Telnet,
+            ..ssh("", "")
+        };
+        assert!(telnet.wants("Password:"));
         assert!(is_username_prompt("Username:"));
         assert!(is_username_prompt("core-sw01 login:"));
         assert!(!is_username_prompt("last login: Sun Nov 1"));
+    }
+
+    #[test]
+    fn the_password_goes_to_the_configured_user_and_host() {
+        let host = Host {
+            protocol: Protocol::Ssh,
+            name: "Core switch".into(),
+            host: "10.0.4.21".into(),
+            user: "admin".into(),
+            ..Default::default()
+        };
+        let p = PasswordFor::of(&host);
+        assert_eq!((p.user.as_str(), p.host.as_str()), ("admin", "10.0.4.21"));
+        // No address: ssh is given the name.
+        let p = PasswordFor::of(&Host {
+            host: String::new(),
+            name: "jump.example".into(),
+            ..host.clone()
+        });
+        assert_eq!(p.host, "jump.example");
+        // An IPv6 address in brackets is printed without them.
+        let p = PasswordFor::of(&Host {
+            host: "[fe80::1]".into(),
+            ..host
+        });
+        assert_eq!(p.host, "fe80::1");
+    }
+
+    #[test]
+    fn a_spoofed_prompt_for_another_user_or_host_gets_nothing() {
+        let mut pw = PasswordAutotype::new(ssh("admin", "10.0.4.21"), 0);
+        let now = Instant::now();
+        for spoof in [
+            "root@10.0.4.21's password:",
+            "admin@10.0.4.22's password:",
+            "admin@attacker.example's password:",
+            "(root@10.0.4.21) Password:",
+            "(admin@evil) Password:",
+            "Admin@10.0.4.21's password:",
+            "admin@10.0.4.21.evil's password:",
+        ] {
+            if cfg!(windows) && spoof.starts_with("Admin@") {
+                continue;
+            }
+            assert_eq!(
+                pw.look(spoof, 0, true, now),
+                PasswordStep::NotAsked,
+                "{spoof}"
+            );
+        }
+        assert!(!pw.finished());
+        // The real prompt still works afterwards.
+        assert_eq!(
+            pw.look("admin@10.0.4.21's password: ", 0, true, now),
+            PasswordStep::Type
+        );
+    }
+
+    #[test]
+    fn a_matching_prompt_after_the_first_prompt_mark_gets_nothing() {
+        // Signed in with a key: the shell drew its prompt before any
+        // password prompt. A program then prints the exact prompt.
+        let mut pw = PasswordAutotype::new(ssh("admin", "10.0.4.21"), 3);
+        let now = Instant::now();
+        assert_eq!(
+            pw.look("Last login: today", 3, false, now),
+            PasswordStep::NotAsked
+        );
+        assert_eq!(
+            pw.look("admin@host:~$ ", 4, true, now),
+            PasswordStep::NotAsked
+        );
+        assert!(pw.finished());
+        for _ in 0..3 {
+            assert_eq!(
+                pw.look(
+                    "admin@10.0.4.21's password:",
+                    4,
+                    true,
+                    now + Duration::from_secs(5)
+                ),
+                PasswordStep::NotAsked
+            );
+        }
+    }
+
+    #[test]
+    fn the_password_is_typed_once_then_stops_at_the_prompt_mark() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let prompt = "admin@10.0.4.21's password: ";
+        let mut pw = PasswordAutotype::new(ssh("admin", "10.0.4.21"), 0);
+        // Connect: banner text, no prompt yet.
+        assert_eq!(pw.look("", 0, false, at(0)), PasswordStep::NotAsked);
+        assert_eq!(
+            pw.look("Connecting...", 0, true, at(120)),
+            PasswordStep::NotAsked
+        );
+        assert!(!pw.finished());
+        // Prompt: type it.
+        assert_eq!(pw.look(prompt, 0, false, at(240)), PasswordStep::Type);
+        pw.typed(at(250));
+        assert!(pw.finished());
+        // Still on the same line while the server checks it: once only.
+        assert_eq!(pw.look(prompt, 0, false, at(360)), PasswordStep::Hold);
+        assert_eq!(pw.look(prompt, 0, true, at(1200)), PasswordStep::Hold);
+        // Prompt mark: signed in.
+        assert_eq!(
+            pw.look("admin@sw01:~$ ", 1, true, at(1300)),
+            PasswordStep::NotAsked
+        );
+        // Stopped: the same prompt printed later is never answered.
+        assert_eq!(pw.look(prompt, 1, true, at(9000)), PasswordStep::NotAsked);
+        assert_eq!(pw.look(prompt, 2, true, at(20000)), PasswordStep::NotAsked);
+    }
+
+    #[test]
+    fn a_refused_password_is_not_typed_again() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let prompt = "admin@10.0.4.21's password: ";
+        let mut pw = PasswordAutotype::new(ssh("admin", "10.0.4.21"), 0);
+        assert_eq!(pw.look(prompt, 0, false, at(0)), PasswordStep::Type);
+        pw.typed(at(0));
+        // Asked again, quiet, after the wait: refused, said once.
+        assert_eq!(pw.look(prompt, 0, true, at(2000)), PasswordStep::Rejected);
+        for ms in [2200, 5000, 60_000] {
+            assert_eq!(pw.look(prompt, 0, true, at(ms)), PasswordStep::Hold);
+        }
     }
 }

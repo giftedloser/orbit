@@ -2,9 +2,10 @@
 target/
 dist/
 
-# Local scratch
+# Local scratch, and what AI agents and their tools leave beside the code
 _reference/
 .claude/
+.playwright-mcp/
 
 # Real connections and exported libraries
 *.rdp

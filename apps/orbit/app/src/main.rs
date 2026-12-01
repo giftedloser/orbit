@@ -186,7 +186,8 @@ fn write_session(seq: u64, json: String) {
     if json == saved.1 {
         return;
     }
-    if let Err(e) = univrs_core::paths::write_atomic(&workspace::saved::path(), &json) {
+    // Recent scrollback from every pane: readable only by you.
+    if let Err(e) = univrs_core::paths::write_private(&workspace::saved::path(), &json) {
         log::warn!("saving session: {e}");
     } else {
         saved.1 = json;

@@ -11,7 +11,7 @@ use crate::{
     selection::{Point, Selection, SelectionType},
     width::width,
 };
-use std::{ops::Range, sync::Arc};
+use std::{borrow::Cow, ops::Range, sync::Arc};
 
 /// Palette indices for the three colours that aren't in the 256.
 pub const COLOR_FOREGROUND: usize = 256;
@@ -217,6 +217,14 @@ pub struct Term {
     /// Cell size in pixels, for programs that ask.
     cell_px: (u16, u16),
     shell: ShellTracker,
+    /// The secret Orbit's own shell hooks put in every OSC 133 mark. When
+    /// set, marks without it are ignored, so output (a file you `cat`, an
+    /// SSH server) cannot plant command blocks.
+    shell_nonce: Option<String>,
+    /// OSC 133 prompt marks (`A` or `B`) seen so far, with the nonce or
+    /// without: enough to know a shell prompt has been drawn, never to act
+    /// on what it says.
+    prompts_seen: u64,
     /// Rows that have ever scrolled off the top of the primary screen. Never
     /// goes down, so `scrolled + line` names a row for as long as it lives.
     scrolled: u64,
@@ -264,9 +272,26 @@ impl Term {
             config,
             cell_px: (0, 0),
             shell: ShellTracker::default(),
+            shell_nonce: None,
+            prompts_seen: 0,
             scrolled: 0,
             clock: monotonic_ms,
         }
+    }
+
+    /// Accept OSC 133 marks only when they carry `nonce` (as
+    /// `133;<kind>;nonce=<nonce>[;…]`). `None` or an empty string accepts
+    /// every mark.
+    pub fn set_shell_nonce(&mut self, nonce: Option<String>) {
+        self.shell_nonce = nonce.filter(|n| !n.is_empty());
+    }
+
+    /// How many OSC 133 prompt marks (`A` or `B`) have arrived, counting
+    /// ones without the nonce. Something that should stop once a shell
+    /// prompt appears (typing a saved password) can watch this; a forged
+    /// mark can only make it stop early.
+    pub fn prompts_seen(&self) -> u64 {
+        self.prompts_seen
     }
 
     /// Use `clock` (milliseconds, never going backwards) to time commands.
@@ -2109,7 +2134,13 @@ impl Perform for Term {
             b"112" => self.set_color(COLOR_CURSOR, None),
             b"133" if !self.strict() => {
                 if let Some(mark) = rest {
-                    self.osc133(&String::from_utf8_lossy(mark));
+                    let mark = String::from_utf8_lossy(mark);
+                    if matches!(mark.split(';').next(), Some("A" | "B")) {
+                        self.prompts_seen += 1;
+                    }
+                    if let Some(mark) = authenticate_mark(&mark, self.shell_nonce.as_deref()) {
+                        self.osc133(&mark);
+                    }
                 }
             }
             _ => {}
@@ -2214,6 +2245,27 @@ fn parse_color(spec: &[u8]) -> Option<Rgb> {
     } else {
         None
     }
+}
+
+/// An OSC 133 mark with its `nonce=` parameter checked and removed:
+/// `A;nonce=k` → `A`, `D;nonce=k;2` → `D;2`. With `want` set, a mark whose
+/// second parameter isn't exactly `nonce=<want>` is refused (`None`).
+fn authenticate_mark<'a>(payload: &'a str, want: Option<&str>) -> Option<Cow<'a, str>> {
+    let mut parts = payload.splitn(3, ';');
+    let kind = parts.next().unwrap_or("");
+    let given = parts.next().and_then(|p| p.strip_prefix("nonce="));
+    if let Some(want) = want {
+        if given != Some(want) {
+            return None;
+        }
+    }
+    if given.is_none() {
+        return Some(Cow::Borrowed(payload));
+    }
+    Some(match parts.next() {
+        Some(rest) => Cow::Owned(format!("{kind};{rest}")),
+        None => Cow::Borrowed(kind),
+    })
 }
 
 /// The path of an OSC 7 `file://host/path` URL, percent-decoded.

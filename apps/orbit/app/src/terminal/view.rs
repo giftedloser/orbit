@@ -73,6 +73,9 @@ pub struct TerminalView {
     pub search_matches: Vec<(GridPoint, GridPoint)>,
     pub search_current: Option<usize>,
     hover_link: Option<(usize, usize, usize, String)>,
+    /// The OSC 8 link under the pointer: (row, start, end, uri). Its real
+    /// target shows in a tooltip, since the text on screen can say anything.
+    link_tip: Option<(usize, usize, usize, String)>,
     link_modifier: bool,
     last_mouse: Option<Point<Pixels>>,
     pub custom_title: Option<String>,
@@ -359,6 +362,9 @@ impl TerminalView {
                     cx.emit(PaneEvent::Bell);
                     this.flash_bell(cx);
                 }
+                TerminalEvent::ClipboardSet(chars) => {
+                    cx.emit(PaneEvent::Toast(super::session::clipboard_notice(*chars)))
+                }
             }),
             cx.on_focus(&focus_handle, window, |this, _, cx| {
                 this.restart_blink(cx);
@@ -380,6 +386,7 @@ impl TerminalView {
             search_matches: vec![],
             search_current: None,
             hover_link: None,
+            link_tip: None,
             link_modifier: false,
             last_mouse: None,
             custom_title: None,
@@ -1960,8 +1967,12 @@ impl TerminalView {
         }
         // A selection dragged to the edge stays a selection.
         if !self.selecting && self.map_pointer(ev.position, cx) {
+            if self.link_tip.take().is_some() {
+                cx.notify();
+            }
             return;
         }
+        self.update_link_tip(ev.position, cx);
         if self.link_modifier != link_modifier_held(&ev.modifiers) {
             self.link_modifier = link_modifier_held(&ev.modifiers);
         }
@@ -2196,6 +2207,83 @@ impl TerminalView {
         }
         let e = s + token.chars().count();
         (col >= s && col < e).then_some((row, s, e, token))
+    }
+
+    fn update_link_tip(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
+        let l = self.layout;
+        let inside = pos.x >= l.origin.x
+            && pos.y >= l.origin.y
+            && pos.x < l.origin.x + l.cell_w * l.cols as f32
+            && pos.y < l.origin.y + l.line_h * l.lines as f32;
+        let tip = inside
+            .then(|| {
+                let (row, col, _) = l.cell_at(pos);
+                self.hyperlink_at(row, col, cx)
+            })
+            .flatten();
+        if tip != self.link_tip {
+            self.link_tip = tip;
+            cx.notify();
+        }
+    }
+
+    /// A tooltip under (or above) the OSC 8 link the pointer is on, with
+    /// the address it really opens.
+    fn link_tip_element(&self, cx: &App) -> Option<AnyElement> {
+        let (row, start, _, uri) = self.link_tip.as_ref()?;
+        let l = self.layout;
+        let p = crate::ui::palette(cx);
+        let width = f32::from(l.bounds.size.width);
+        let x = f32::from(l.origin.x - l.bounds.origin.x + l.cell_w * *start as f32);
+        let below = f32::from(l.origin.y - l.bounds.origin.y + l.line_h * (*row + 1) as f32);
+        let top = if *row + 2 >= l.lines {
+            below - f32::from(l.line_h) - 30.0
+        } else {
+            below + 4.0
+        };
+        let max_w = (width - 16.0).clamp(80.0, 520.0);
+        let left = x.min(width - max_w - 8.0).max(8.0);
+        let label = match hints::link_action(uri) {
+            hints::LinkAction::Open(_) => "Opens",
+            hints::LinkAction::Reveal(_) => crate::workspace::menus::REVEAL,
+            hints::LinkAction::Refuse => "Won't open",
+        };
+        Some(
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top.max(4.0)))
+                .max_w(px(max_w))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .h(px(24.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .bg(p.panel_2)
+                .border_1()
+                .border_color(p.line)
+                .shadow_sm()
+                .text_size(px(11.5))
+                .child(
+                    div()
+                        .flex_none()
+                        .font_family(crate::ui::ui_font(cx))
+                        .text_color(p.fg_dim)
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .font_family(crate::ui::mono_font(cx))
+                        .text_color(p.fg)
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .overflow_hidden()
+                        .child(hints::visible_uri(uri)),
+                )
+                .into_any_element(),
+        )
     }
 
     fn update_hover_link(&mut self, pos: Point<Pixels>, cx: &mut Context<Self>) {
@@ -2620,13 +2708,14 @@ fn hint_bar(cx: &App) -> impl IntoElement {
         .child(key("esc"))
 }
 
+/// Follow a link from program output (OSC 8, a hint, the context menu).
+/// Local files are shown in Finder or Explorer, never opened: the link's
+/// visible text may not be where it points.
 pub fn open_link(url: &str, cx: &mut App) {
-    if !hints::openable(url) {
-        log::warn!("not opening link with unknown scheme: {url}");
-    } else if let Some(path) = hints::file_url_path(url) {
-        cx.open_with_system(&path);
-    } else {
-        cx.open_url(url);
+    match hints::link_action(url) {
+        hints::LinkAction::Open(url) => cx.open_url(&url),
+        hints::LinkAction::Reveal(path) => cx.reveal_path(&path),
+        hints::LinkAction::Refuse => log::warn!("not opening link: {url}"),
     }
 }
 
@@ -2954,6 +3043,7 @@ impl Render for TerminalView {
         });
         let new_output_pill = (scrolled && self.unseen_output).then(|| new_output_pill(cx));
         let header = sticky.map(|s| self.sticky_header(s, cx));
+        let link_tip = self.link_tip_element(cx);
         let focused = self.focus_handle.is_focused(window);
         let state = cx.global::<AppState>();
         let p = &state.palette;
@@ -3069,6 +3159,9 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if !*over && this.link_tip.take().is_some() {
+                    cx.notify();
+                }
                 if !*over && this.map_hover && !this.map_drag {
                     this.map_hover = false;
                     cx.notify();
@@ -3126,6 +3219,7 @@ impl Render for TerminalView {
             .children(hairline)
             .children(size_hud)
             .children(new_output_pill)
+            .children(link_tip)
             .when(self.hints.is_some(), |d| d.child(hint_bar(cx)))
             .when_some(bell, |d, left| {
                 d.child(

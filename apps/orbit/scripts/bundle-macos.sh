@@ -17,6 +17,21 @@ cp target/release/orbit-app "$APP/Contents/MacOS/Orbit"
 cp target/release/orbit "$APP/Contents/MacOS/bin/orbit"
 cp apps/orbit/assets/icon/Orbit.icns "$APP/Contents/Resources/Orbit.icns"
 
+# The license and third-party notices (needs cargo-about; see about.toml):
+# the shipped Rust dependencies, then the font and icon licenses.
+command -v cargo-about >/dev/null || { echo "cargo-about not found; install it with: cargo install --locked cargo-about@0.9.3" >&2; exit 1; }
+cp LICENSE "$APP/Contents/Resources/LICENSE.txt"
+NOTICES="$APP/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+cargo about generate --locked --fail -m apps/orbit/app/Cargo.toml \
+  --target "$(rustc -vV | sed -n 's/^host: //p')" -o "$NOTICES" about.hbs
+RULE='================================================================================'
+{
+  printf '\n%s\nGeist and Geist Mono fonts (SIL Open Font License 1.1)\n\n' "$RULE"
+  cat kit/assets/fonts/OFL.txt
+  printf '\n%s\nPhosphor Icons (MIT)\n\n' "$RULE"
+  cat kit/assets/icons/LICENSE-phosphor
+} >> "$NOTICES"
+
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

@@ -18,7 +18,7 @@ use gpui::{
 };
 use univrs_core::{
     fuzzy,
-    hosts::{Host, Protocol},
+    hosts::{parse_target, Host},
     scripts::Script,
     theme::Theme,
 };
@@ -571,8 +571,10 @@ impl PaletteView {
                 let _ = ws.update(cx, |w, cx| w.open_host(h, window, cx));
             }
             Kind::Connect(target) => {
-                let host = parse_target(&target);
-                let _ = ws.update(cx, |w, cx| w.open_host(host, window, cx));
+                let _ = ws.update(cx, |w, cx| match parse_target(&target) {
+                    Ok(host) => w.open_host(host, window, cx),
+                    Err(e) => w.toast(e, true, cx),
+                });
             }
             Kind::Theme(name) => {
                 AppState::update_settings(cx, |s| s.appearance.theme = name);
@@ -709,29 +711,6 @@ pub fn looks_like_target(q: &str) -> bool {
     let host = q.rsplit('@').next().unwrap_or(q);
     let host = host.split(':').next().unwrap_or(host);
     q.contains('@') || host.contains('.') || host.parse::<std::net::IpAddr>().is_ok()
-}
-
-pub fn parse_target(q: &str) -> Host {
-    let (user, rest) = match q.rsplit_once('@') {
-        Some((u, r)) => (u.to_string(), r),
-        None => (String::new(), q),
-    };
-    let (host, port) = match rest.rsplit_once(':') {
-        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().ok()),
-        _ => (rest.to_string(), None),
-    };
-    Host {
-        name: if user.is_empty() {
-            host.clone()
-        } else {
-            format!("{user}@{host}")
-        },
-        host,
-        user,
-        port,
-        protocol: Protocol::Ssh,
-        ..Host::new()
-    }
 }
 
 impl Render for PaletteView {
@@ -895,7 +874,7 @@ mod tests {
         assert!(looks_like_target("10.0.0.1:2222"));
         assert!(!looks_like_target("new tab"));
         assert!(!looks_like_target("split"));
-        let h = parse_target("admin@core:2222");
+        let h = parse_target("admin@core:2222").unwrap();
         assert_eq!(h.user, "admin");
         assert_eq!(h.host, "core");
         assert_eq!(h.port, Some(2222));

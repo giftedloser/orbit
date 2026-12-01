@@ -1,0 +1,22 @@
+THIRD-PARTY NOTICES
+
+This program includes the open source components listed below, each under
+its own license. The program itself is under the PolyForm Shield License
+1.0.0 (LICENSE.txt).
+
+Licenses used:
+{{#each overview}}
+  {{{name}}}: {{count}} component(s)
+{{/each}}
+{{#each licenses}}
+
+================================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}} <{{{crate.repository}}}>{{/if}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

@@ -3,6 +3,7 @@ name = "univrs-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "The Univrs kit interface: palette, controls, icons, input, menus and backdrops, shared by Orbit, Moon and Reach."
 

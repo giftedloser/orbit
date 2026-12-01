@@ -5,7 +5,7 @@ edition = "2021"
 license.workspace = true
 repository.workspace = true
 description = "orbit-vt compiled to WebAssembly, for the browser playground in apps/orbit/site/."
-publish = false
+publish.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]

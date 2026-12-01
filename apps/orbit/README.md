@@ -1,3 +1,5 @@
+<p align="center"><b>Status: Alpha, actively developed</b></p>
+
 <p align="center"><img src="assets/icon/icon-1024.png" width="112" alt=""></p>
 
 <p align="center">
@@ -80,8 +82,8 @@ fuzzer running on your machine.
 
 ## Install
 
-Installers aren't published; they're available on request, or you can build them
-yourself (see [Building installers](../../CONTRIBUTING.md#building-installers)).
+Installers are on the [Releases page](https://github.com/giftedloser/orbit/releases),
+or you can build them yourself (see [Building installers](../../CONTRIBUTING.md#building-installers)).
 What they do:
 
 - **macOS** (Apple silicon): `Orbit-<version>-macos.dmg`. Open it and drag Orbit
@@ -413,9 +415,35 @@ kit/assets           bundled fonts and icons
 See [CONTRIBUTING.md](../../CONTRIBUTING.md) for checks, dev tools and releasing, and
 [SECURITY.md](../../SECURITY.md) to report a vulnerability privately.
 
+## Security
+
+Orbit was audited and hardened in November 2026. A terminal shows output from anything you run, so Orbit treats that output as untrusted:
+
+1. Command blocks, Run again and Copy command only trust shell marks signed with a random per-session key. Program output can't fake a command for you to rerun.
+2. Pasted text has every escape character removed before it reaches the shell, so a paste can't break out and run commands.
+3. `file://` links reveal the file in Finder or Explorer instead of opening it, and every link shows its real target on hover.
+4. Hosts and users that start with `-` are refused, so a link can't pass flags to ssh, mosh or telnet.
+5. Saved passwords are typed only at the exact `user@host` prompt for that connection, and autotype stops at the first shell prompt.
+6. Programs can't read your clipboard, and Orbit shows a notice when one writes to it.
+7. Session and host files are readable only by you on macOS.
+
+Dependencies are audited weekly. Report a vulnerability privately through **Security → Report a vulnerability**.
+
+## Roadmap
+
+1. History, fuzzy search and folder jumping built into Orbit, with no outside tools
+2. A prompt editor with a glyph picker
+3. Shell Studio becomes Extensions: built-in features first, then a short hand-picked list of third-party tools installed through Homebrew or winget
+4. Onboarding that detects your existing setup, with a "Try it out" mode that backs up your profile and a one-click rollback
+5. Working with Moon and Reach when they're installed, such as sending a session log to Moon
+
 ## License
 
-Orbit is © 2026 LoserLabs LLC, all rights reserved. See [LICENSE](../../LICENSE).
+Orbit is licensed under the [PolyForm Shield License 1.0.0](../../LICENSE).
+You can use it, change it and share it for any purpose, at home or at work,
+except to offer a product that competes with Orbit or with anything else built on
+it. Anyone you share it with must get the license and its Required Notice line
+along with it. It comes with no warranty.
 
 Geist, Geist Mono and Geist Serif by Vercel ([SIL Open Font License](../../kit/assets/fonts/OFL.txt)).
 Icons from [Phosphor](https://phosphoricons.com) ([MIT](../../kit/assets/icons/LICENSE-phosphor)).

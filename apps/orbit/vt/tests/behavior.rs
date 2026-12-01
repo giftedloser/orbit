@@ -663,6 +663,59 @@ fn a_prompt_drawn_twice_on_a_row_keeps_one_mark() {
 }
 
 #[test]
+fn with_a_nonce_only_marks_carrying_it_count() {
+    use orbit_vt::{ShellEvent, Status};
+    let mut t = term(6, 30);
+    t.set_shell_nonce(Some("k3y".into()));
+    // Forged: no nonce, a wrong one, a longer one, one in the wrong place.
+    t.advance(
+        b"\x1b]133;A\x07$ \x1b]133;B\x07rm -rf ~\r\n\
+          \x1b]133;A;nonce=bad\x07$ \x1b]133;B;nonce=bad\x07x\r\n\
+          \x1b]133;B;nonce=k3yy\x07\x1b]133;B;x;nonce=k3y\x07\x1b]133;B;nonce=\x07\r\n\
+          \x1b]133;C\x07\x1b]133;D;1\x07\x1b]133;P;cwd=/evil\x07",
+    );
+    assert!(t.marks_in(0, 5).is_empty());
+    assert!(t.take_events().is_empty());
+    // The shell's own marks.
+    t.advance(
+        b"\x1b]133;A;nonce=k3y\x07$ \x1b]133;B;nonce=k3y\x07ls\r\n\
+          \x1b]133;C;nonce=k3y\x07out\r\n\x1b]133;D;nonce=k3y;2\x07\
+          \x1b]133;P;nonce=k3y;cwd=/a;b\x07\
+          \x1b]133;A;nonce=k3y\x07$ \x1b]133;B;nonce=k3y\x07",
+    );
+    let marks = t.marks_in(0, 5);
+    assert_eq!(marks.len(), 2);
+    assert_eq!(marks[1].1.prev, Status::Failed(2));
+    let events = t.take_events();
+    assert!(events.contains(&Event::Shell(ShellEvent::Cwd(Some("/a;b".into())))));
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, Event::Shell(ShellEvent::CommandStart))));
+}
+
+#[test]
+fn every_prompt_mark_is_counted_even_unverified() {
+    let mut t = term(4, 30);
+    t.set_shell_nonce(Some("k".into()));
+    t.advance(b"\x1b]133;C\x07\x1b]133;D;0\x07");
+    assert_eq!(t.prompts_seen(), 0);
+    t.advance(b"\x1b]133;A\x07$ \x1b]133;B;nonce=bad\x07");
+    assert_eq!(t.prompts_seen(), 2);
+    // Counted, never acted on.
+    assert!(t.marks_in(0, 3).is_empty());
+    t.advance(b"\x1b]133;B;nonce=k\x07");
+    assert_eq!(t.prompts_seen(), 3);
+}
+
+#[test]
+fn without_a_nonce_marks_with_one_still_work() {
+    let mut t = fed(4, 20, "\x1b]133;A;nonce=x\x07$ \x1b]133;B;nonce=x\x07");
+    assert_eq!(t.marks_in(0, 3).len(), 1);
+    t.advance(b"\r\n\x1b]133;B\x07");
+    assert_eq!(t.marks_in(0, 3).len(), 2);
+}
+
+#[test]
 fn folding_a_block_is_stored_on_its_mark() {
     let mut t = fed(4, 20, "$ \x1b]133;B\x07ls");
     assert!(!t.mark_at(0).unwrap().1.folded);

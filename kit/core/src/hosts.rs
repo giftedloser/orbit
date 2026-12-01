@@ -100,7 +100,44 @@ impl Host {
         }
     }
 
-    /// The program + args to spawn for this host.
+    /// The host name the client is given: `host`, or `name` when there is
+    /// none (or when the entry comes from `~/.ssh/config`).
+    fn destination(&self) -> &str {
+        if self.host.is_empty() || (self.from_ssh_config && self.protocol == Protocol::Ssh) {
+            &self.name
+        } else {
+            &self.host
+        }
+    }
+
+    /// Refuse a host the client would misread: a host or user starting
+    /// with `-` reaches ssh, mosh or telnet as an option
+    /// (`ssh://-oProxyCommand=…`, `telnet://-n/path`).
+    pub fn validate(&self) -> Result<(), String> {
+        if !matches!(
+            self.protocol,
+            Protocol::Ssh | Protocol::Mosh | Protocol::Telnet
+        ) {
+            return Ok(());
+        }
+        let host = self.destination().trim();
+        if host.is_empty() {
+            return Err("This host has no address".into());
+        }
+        if host.starts_with('-') {
+            return Err(format!("“{host}” isn't a host name: it starts with “-”"));
+        }
+        if self.user.trim().starts_with('-') {
+            return Err(format!(
+                "“{}” isn't a user name: it starts with “-”",
+                self.user
+            ));
+        }
+        Ok(())
+    }
+
+    /// The program + args to spawn for this host. ssh and mosh get `--`
+    /// before the destination, so it is never read as an option.
     pub fn command_line(&self) -> (String, Vec<String>) {
         let target = || {
             let h = if self.host.is_empty() {
@@ -133,6 +170,7 @@ impl Host {
                     a.extend(["-J".into(), self.jump.clone()]);
                 }
                 a.extend(extra());
+                a.push("--".into());
                 a.push(if self.from_ssh_config {
                     self.name.clone()
                 } else {
@@ -146,6 +184,7 @@ impl Host {
                     a.push(format!("--ssh=ssh -p {p}"));
                 }
                 a.extend(extra());
+                a.push("--".into());
                 a.push(target());
                 ("mosh".into(), a)
             }
@@ -193,6 +232,34 @@ impl Host {
     }
 }
 
+/// `[user@]host[:port]`, typed in the palette or from an `ssh://` or
+/// `telnet://` link, as an SSH host. Refused when the client would read the
+/// host or user as an option (see [`Host::validate`]).
+pub fn parse_target(q: &str) -> Result<Host, String> {
+    let (user, rest) = match q.rsplit_once('@') {
+        Some((u, r)) => (u.to_string(), r),
+        None => (String::new(), q),
+    };
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) if p.parse::<u16>().is_ok() => (h.to_string(), p.parse().ok()),
+        _ => (rest.to_string(), None),
+    };
+    let host = Host {
+        name: if user.is_empty() {
+            host.clone()
+        } else {
+            format!("{user}@{host}")
+        },
+        host,
+        user,
+        port,
+        protocol: Protocol::Ssh,
+        ..Host::new()
+    };
+    host.validate()?;
+    Ok(host)
+}
+
 /// Minimal shell-like splitting with single/double quotes.
 pub fn split_args(s: &str) -> Vec<String> {
     let mut out = Vec::new();
@@ -237,13 +304,17 @@ impl HostBook {
 
     fn load_from(path: &std::path::Path) -> (Self, Option<String>) {
         let (mut book, err) = match std::fs::read_to_string(path) {
-            Ok(text) => match toml::from_str::<HostBook>(&text) {
-                Ok(b) => (b, None),
-                Err(e) => (
-                    Self::default(),
-                    Some(format!("hosts.toml: {}", e.message())),
-                ),
-            },
+            Ok(text) => {
+                // Saved before Orbit kept it private: tighten it now.
+                let _ = paths::make_private(path);
+                match toml::from_str::<HostBook>(&text) {
+                    Ok(b) => (b, None),
+                    Err(e) => (
+                        Self::default(),
+                        Some(format!("hosts.toml: {}", e.message())),
+                    ),
+                }
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
             Err(e) => (Self::default(), Some(format!("hosts.toml: {e}"))),
         };
@@ -265,7 +336,7 @@ impl HostBook {
             anyhow::bail!("{error}. Fix the file and restart Orbit before saving hosts");
         }
         let text = format!("# Orbit saved hosts.\n\n{}", toml::to_string_pretty(self)?);
-        paths::write_atomic(path, &text)?;
+        paths::write_private(path, &text)?;
         Ok(())
     }
 
@@ -427,6 +498,68 @@ mod tests {
         };
         let (p, a) = h.command_line();
         assert_eq!(p, "ssh");
-        assert_eq!(a, vec!["-p", "2222", "-J", "bastion", "admin@10.0.0.1"]);
+        assert_eq!(
+            a,
+            vec!["-p", "2222", "-J", "bastion", "--", "admin@10.0.0.1"]
+        );
+    }
+
+    #[test]
+    fn links_cannot_smuggle_options() {
+        // ssh://-oProxyCommand=x and telnet://-n/tmp/x, as the app strips
+        // the scheme and a trailing slash before parsing.
+        for target in [
+            "-oProxyCommand=x",
+            "-n/tmp/x",
+            "-oProxyCommand=x:22",
+            "-oProxyCommand=x@host",
+            "admin@-oProxyCommand=x",
+            "",
+        ] {
+            assert!(parse_target(target).is_err(), "{target:?} was accepted");
+        }
+        let mut telnet = Host {
+            protocol: Protocol::Telnet,
+            host: "-n/tmp/x".into(),
+            ..Host::new()
+        };
+        assert!(telnet.validate().is_err());
+        telnet.host = "router.lan".into();
+        assert!(telnet.validate().is_ok());
+        let named = Host {
+            name: "-oProxyCommand=x".into(),
+            ..Host::new()
+        };
+        assert!(named.validate().is_err());
+
+        let ok = parse_target("admin@core:2222").unwrap();
+        assert_eq!((ok.user.as_str(), ok.host.as_str()), ("admin", "core"));
+        assert_eq!(ok.port, Some(2222));
+        // Inner dashes are fine.
+        assert!(parse_target("my-user@my-host.example").is_ok());
+    }
+
+    #[test]
+    fn the_destination_comes_after_double_dash() {
+        let mosh = Host {
+            protocol: Protocol::Mosh,
+            host: "box".into(),
+            user: "me".into(),
+            port: Some(2200),
+            ..Host::new()
+        };
+        assert_eq!(
+            mosh.command_line(),
+            (
+                "mosh".into(),
+                vec!["--ssh=ssh -p 2200".into(), "--".into(), "me@box".into()]
+            )
+        );
+        let from_config = Host {
+            name: "work".into(),
+            from_ssh_config: true,
+            ..Host::new()
+        };
+        assert_eq!(from_config.command_line().1, vec!["--", "work"]);
     }
 }

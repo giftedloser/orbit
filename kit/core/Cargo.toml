@@ -3,6 +3,7 @@ name = "univrs-core"
 version.workspace = true
 edition = "2024"
 license.workspace = true
+publish.workspace = true
 repository.workspace = true
 description = "The Univrs kit core: themes, colours, settings and fuzzy matching, shared by Orbit, Moon and Reach (no UI)."
 

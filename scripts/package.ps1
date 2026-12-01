@@ -12,6 +12,9 @@ New-Item -ItemType Directory -Force $OutDir | Out-Null
 $out = (Resolve-Path $OutDir).Path
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { throw "Inno Setup 6 not found at $iscc" }
+if (-not (Get-Command cargo-about -ErrorAction SilentlyContinue)) {
+    throw "cargo-about not found; install it with: cargo install --locked cargo-about@0.9.3"
+}
 
 $build = @{
     orbit = @{ name = "Orbit"; manifest = "Cargo.toml"; crates = @("-p", "orbit", "-p", "orbit-cli"); exe = "orbit-app.exe" }
@@ -22,6 +25,23 @@ $build = @{
 # Panic messages carry source paths; write the user folder as ~. A target of
 # its own, so everyday builds keep their cache.
 $target = Join-Path $repo "target\package"
+
+# THIRD-PARTY-NOTICES.txt for one app: its shipped Rust dependencies (cargo-about,
+# from about.toml and about.hbs), then the font and icon licenses from the kit.
+function New-Notices([string]$App) {
+    $dir = Join-Path $target "notices\$App"
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $file = Join-Path $dir "THIRD-PARTY-NOTICES.txt"
+    cargo about generate --locked --fail -m "apps\$App\app\Cargo.toml" --target x86_64-pc-windows-msvc -o $file about.hbs
+    if ($LASTEXITCODE) { throw "$App third-party notices were not generated" }
+    $rule = "=" * 80
+    foreach ($extra in @(
+            @("Geist and Geist Mono fonts (SIL Open Font License 1.1)", "kit\assets\fonts\OFL.txt"),
+            @("Phosphor Icons (MIT)", "kit\assets\icons\LICENSE-phosphor"))) {
+        Add-Content -LiteralPath $file -Value ("", $rule, $extra[0], "", (Get-Content -Raw $extra[1]))
+    }
+    $file
+}
 $saved = $env:CARGO_ENCODED_RUSTFLAGS
 $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~"
 Push-Location $repo
@@ -32,7 +52,8 @@ try {
         $version = (Select-String -Path $b.manifest -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
         cargo build --locked --profile dist --target-dir $target @crates
         if ($LASTEXITCODE) { throw "$app did not build" }
-        & $iscc /Qp "/O$out" "/DAppVersion=$version" "/DSourceExe=$target\dist\$($b.exe)" "apps\$app\packaging\$app.iss"
+        $notices = New-Notices $app
+        & $iscc /Qp "/O$out" "/DAppVersion=$version" "/DSourceExe=$target\dist\$($b.exe)" "/DNotices=$notices" "apps\$app\packaging\$app.iss"
         if ($LASTEXITCODE) { throw "$app was not packaged" }
         "wrote $out\$($b.name)-$version-windows-x64-setup.exe"
     }

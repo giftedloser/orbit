@@ -13,6 +13,9 @@
   #define SourceExe "..\..\..\target\release\orbit-app.exe"
 #endif
 #define SourceDir ExtractFileDir(SourceExe)
+#ifndef Notices
+  #error Third-party notices missing: build the installer with scripts\package.ps1, which generates them.
+#endif
 #define AppName "Orbit"
 #define AppExe "Orbit.exe"
 
@@ -22,7 +25,7 @@ AppId={{EECC38E8-684D-4F32-8403-1F719AF77A65}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=LoserLabs LLC
+AppPublisher=Marshall Jarvis (giftedloser)
 AppPublisherURL=https://github.com/giftedloser/orbit
 AppSupportURL=https://github.com/giftedloser/orbit/issues
 AppUpdatesURL=https://github.com/giftedloser/orbit
@@ -75,6 +78,8 @@ Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "{#AppExe}"; Flags: ignoreve
 ; The `orbit` command gets a folder of its own: its name differs from the
 ; app's only in case.
 Source: "{#SourceDir}\orbit.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
+Source: "{#Notices}"; DestDir: "{app}"; DestName: "THIRD-PARTY-NOTICES.txt"; Flags: ignoreversion
+Source: "..\..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; AppUserModelID: "dev.loserlabs.Orbit"

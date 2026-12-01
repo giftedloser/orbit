@@ -52,6 +52,60 @@ pub fn openable(url: &str) -> bool {
         .is_some_and(|(s, _)| SCHEMES.contains(&s.to_ascii_lowercase().as_str()))
 }
 
+/// What following a link does.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LinkAction {
+    /// Hand it to the browser or the scheme's own app.
+    Open(String),
+    /// A local file: show it in Finder or Explorer, never run or open it.
+    /// A program can print an OSC 8 link whose text reads like a web page
+    /// while it points at a downloaded `.command`, `.app` or `.exe`.
+    Reveal(std::path::PathBuf),
+    /// An unknown scheme, or a `file:` URL with no path.
+    Refuse,
+}
+
+pub fn link_action(url: &str) -> LinkAction {
+    if !openable(url) {
+        return LinkAction::Refuse;
+    }
+    let is_file = url
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:"));
+    if !is_file {
+        return LinkAction::Open(url.to_string());
+    }
+    let normalized = format!("file:{}", &url[5..]);
+    match file_url_path(&normalized) {
+        Some(path) => LinkAction::Reveal(path),
+        None => LinkAction::Refuse,
+    }
+}
+
+/// A link's target as it may be shown: controls and the characters that
+/// reorder text (bidi overrides and isolates) spelled out as `\u{…}`, so
+/// the address can't disguise itself, and cut at 300 characters.
+pub fn visible_uri(uri: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in uri.chars().enumerate() {
+        if i == 300 {
+            out.push('…');
+            break;
+        }
+        let hidden = c.is_control()
+            || matches!(
+                c,
+                '\u{200e}' | '\u{200f}' | '\u{061c}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+            );
+        if hidden {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// The local path in a `file:` URL. Tools like `ls --hyperlink` write
 /// `file://hostname/path%20here`: the host is skipped, escapes decoded.
 pub fn file_url_path(url: &str) -> Option<std::path::PathBuf> {
@@ -354,6 +408,38 @@ mod tests {
             wraps,
             links: vec![None; s.chars().count()],
         }
+    }
+
+    #[test]
+    fn file_links_are_revealed_never_opened() {
+        let reveal = |u: &str| match link_action(u) {
+            LinkAction::Reveal(p) => p.to_string_lossy().replace('\\', "/"),
+            other => panic!("{u}: {other:?}"),
+        };
+        assert!(reveal("file:///Users/x/Downloads/docs.command").ends_with("docs.command"));
+        assert!(reveal("file://host/tmp/a%20b.app").ends_with("/tmp/a b.app"));
+        // The scheme in any case is still a file.
+        assert!(reveal("FILE:///tmp/x.exe").ends_with("/tmp/x.exe"));
+        assert!(reveal("File://h/tmp/y.bat").ends_with("/tmp/y.bat"));
+        // No path to reveal: nothing happens.
+        assert_eq!(link_action("file:"), LinkAction::Refuse);
+        assert_eq!(link_action("file:relative.exe"), LinkAction::Refuse);
+        assert_eq!(link_action("vscode://x"), LinkAction::Refuse);
+        assert_eq!(
+            link_action("https://example.com"),
+            LinkAction::Open("https://example.com".into())
+        );
+    }
+
+    #[test]
+    fn link_targets_show_what_they_hide() {
+        assert_eq!(visible_uri("https://a.dev/x"), "https://a.dev/x");
+        assert_eq!(
+            visible_uri("file:///tmp/\u{202e}fdp.exe"),
+            "file:///tmp/\\u{202e}fdp.exe"
+        );
+        assert_eq!(visible_uri("a\u{7}b"), "a\\u{7}b");
+        assert_eq!(visible_uri(&"x".repeat(400)).chars().count(), 301);
     }
 
     #[test]
