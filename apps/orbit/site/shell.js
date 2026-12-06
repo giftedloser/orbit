@@ -233,7 +233,7 @@ const COMMANDS = {
         `  invariants  ${s.sound ? sgr(32) + 'all hold' : sgr(31) + 'VIOLATED'}${reset}`,
         '',
         `  ${dim('Everything on this screen was drawn by writing bytes to the same engine')}`,
-        `  ${dim('the native app uses. Source:')} ${link('https://github.com/giftedloser/univrs', 'github.com/giftedloser/univrs')}`,
+        `  ${dim('the native app uses. Source:')} ${link('https://github.com/giftedloser/orbit', 'github.com/giftedloser/orbit')}`,
         '',
       ].join('\r\n'),
     );
@@ -282,7 +282,7 @@ const COMMANDS = {
       [`${sgr(1)}bold${reset}`, `${sgr(3)}italic${reset}`, `${sgr(1, 3)}both${reset}`, `${sgr(2)}dim${reset}`, `${sgr(7)} inverse ${reset}`, `${sgr(9)}struck${reset}`],
       [`${sgr(4)}underline${reset}`, `${CSI}4:2mdouble${reset}`, `${CSI}4:3mcurly${reset}`, `${CSI}4:4mdotted${reset}`, `${CSI}4:5mdashed${reset}`],
       [`${CSI}4:3m${sgr(58, 5, 203)}a red squiggle under white text${reset}`],
-      [`a link: ${link('https://github.com/giftedloser/univrs', 'OSC 8 hyperlinks')} ${dim('(one stored entry, however many cells)')}`],
+      [`a link: ${link('https://github.com/giftedloser/orbit', 'OSC 8 hyperlinks')} ${dim('(one stored entry, however many cells)')}`],
     ];
     for (const row of rows) {
       this.write('  ' + row.join('   ') + '\r\n\r\n');

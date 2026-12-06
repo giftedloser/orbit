@@ -13,7 +13,7 @@
 
 <div align="center">
 
-Part of [Univrs](../../README.md), with Moon and Reach.
+Part of Univrs, with [Moon](https://github.com/giftedloser/moon) and [Reach](https://github.com/giftedloser/reach).
 
 </div>
 
@@ -56,8 +56,8 @@ is touched.
 
 ## Its own engine
 
-Most terminals are a window around someone else's terminal engine. Orbit's is its
-own, top to bottom, in three small crates with almost no dependencies:
+Orbit's terminal engine is its own, top to bottom, in three small crates with almost
+no dependencies:
 
 | | |
 |---|---|
@@ -69,7 +69,7 @@ own, top to bottom, in three small crates with almost no dependencies:
 byte streams (text, every escape sequence, garbage) and must end on identical
 screens, cell for cell. That surfaced
 [a dozen places where the two differ](vt/README.md#where-the-two-engines-differ),
-which are [written up for upstream](docs/upstream-reports.md); `orbit-vt` reproduces
+and `orbit-vt` reproduces
 them only in the compatibility mode the comparison runs in.
 The mode Orbit ships is fuzzed separately, against invariants, with resizes mixed in.
 
@@ -420,7 +420,7 @@ See [CONTRIBUTING.md](../../CONTRIBUTING.md) for checks, dev tools and releasing
 Orbit was audited and hardened in November 2026. A terminal shows output from anything you run, so Orbit treats that output as untrusted:
 
 1. Command blocks, Run again and Copy command only trust shell marks signed with a random per-session key. Program output can't fake a command for you to rerun.
-2. Pasted text has every escape character removed before it reaches the shell, so a paste can't break out and run commands.
+2. In bracketed paste mode, pasted text has ESC and CSI characters removed, so a paste can't end the paste early and run commands.
 3. `file://` links reveal the file in Finder or Explorer instead of opening it, and every link shows its real target on hover.
 4. Hosts and users that start with `-` are refused, so a link can't pass flags to ssh, mosh or telnet.
 5. Saved passwords are typed only at the exact `user@host` prompt for that connection, and autotype stops at the first shell prompt.
