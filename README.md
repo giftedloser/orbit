@@ -1,6 +1,12 @@
 <a href="https://loserlabs.dev/orbit"><img src="apps/orbit/assets/brand/card.png" width="100%" alt="Orbit: a fast, local-first terminal for macOS and Windows. Rust, GPUI." /></a>
 
-<p align="center"><b>Alpha</b>, in active development · <a href="https://github.com/giftedloser/orbit/releases">Download</a> · <a href="https://loserlabs.dev/orbit">loserlabs.dev/orbit</a> · <a href="LICENSE">PolyForm Shield</a></p>
+<p align="center">
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-EC7A3A?style=flat-square&labelColor=0A0B0D">
+  <a href="https://github.com/giftedloser/orbit/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/giftedloser/orbit?style=flat-square&label=release&color=EC7A3A&labelColor=0A0B0D"></a>
+  <img alt="Platform: Windows | macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-EC7A3A?style=flat-square&labelColor=0A0B0D">
+  <a href="LICENSE"><img alt="License: PolyForm Shield" src="https://img.shields.io/badge/license-PolyForm%20Shield-EC7A3A?style=flat-square&labelColor=0A0B0D"></a>
+  <a href="https://loserlabs.dev/orbit"><img alt="loserlabs.dev/orbit" src="https://img.shields.io/badge/site-loserlabs.dev%2Forbit-EC7A3A?style=flat-square&labelColor=0A0B0D"></a>
+</p>
 
 <p align="center">Part of Univrs, with <a href="https://github.com/giftedloser/moon">Moon</a> and <a href="https://github.com/giftedloser/reach">Reach</a>.</p>
 

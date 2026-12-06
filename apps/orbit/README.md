@@ -1,13 +1,19 @@
 <a href="https://loserlabs.dev/orbit"><img src="assets/brand/card.png" width="100%" alt="Orbit: a fast, local-first terminal for macOS and Windows. Rust, GPUI." /></a>
 
-<p align="center"><b>Alpha</b>, in active development · <a href="https://github.com/giftedloser/orbit/releases">Download</a> · <a href="https://loserlabs.dev/orbit">loserlabs.dev/orbit</a> · <a href="../../LICENSE">PolyForm Shield</a></p>
+<p align="center">
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-EC7A3A?style=flat-square&labelColor=0A0B0D">
+  <a href="https://github.com/giftedloser/orbit/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/giftedloser/orbit?style=flat-square&label=release&color=EC7A3A&labelColor=0A0B0D"></a>
+  <img alt="Platform: Windows | macOS" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS-EC7A3A?style=flat-square&labelColor=0A0B0D">
+  <a href="../../LICENSE"><img alt="License: PolyForm Shield" src="https://img.shields.io/badge/license-PolyForm%20Shield-EC7A3A?style=flat-square&labelColor=0A0B0D"></a>
+  <a href="https://loserlabs.dev/orbit"><img alt="loserlabs.dev/orbit" src="https://img.shields.io/badge/site-loserlabs.dev%2Forbit-EC7A3A?style=flat-square&labelColor=0A0B0D"></a>
+</p>
 
 <p align="center">Part of <a href="../../README.md">Univrs</a>, with Moon and Reach.</p>
 
 <p align="center"><img src="assets/screenshot-windows.png" alt="Orbit on Windows: two panes, a git log and a failed service check on the left, a deploy that finished in 3.4 seconds on the right"></p>
 
 <p align="center"><img src="assets/library-windows.png" alt="Orbit with its scripts library docked beside the terminal"></p>
-<p align="center"><sub>Orbit on Windows, and with its library docked. Both are captures of the real app (<code>scripts/demo</code>).</sub></p>
+<p align="center"><sub>Orbit on Windows, and with its library docked. Both are captures of the real app (<code>apps/orbit/scripts/demo</code>).</sub></p>
 
 ## Why Orbit
 
@@ -260,7 +266,7 @@ Everything lives in `~/.config/orbit/` (macOS) or `%APPDATA%\Orbit\` (Windows):
 Orbit loads small prompt hooks (OSC 133 marks) into the shells it starts: zsh via
 `ZDOTDIR`, bash via `PROMPT_COMMAND`, fish via `XDG_DATA_DIRS`, PowerShell via a
 startup command. Your own startup files still run first and unchanged. The hooks
-live in `app/shell/`. Exit status needs bash 4.4+ (macOS's bundled bash
+live in `apps/orbit/app/shell/`. Exit status needs bash 4.4+ (macOS's bundled bash
 3.2 gets blocks without status). Turn it off in **Settings → Terminal**.
 
 #### Script parameters
@@ -334,8 +340,8 @@ Requires a current stable Rust toolchain.
 
 ```sh
 cargo run --release -p orbit     # run it
-scripts/bundle-macos.sh            # → dist/Orbit.app
-scripts/bundle-macos.sh --install  # also copies to /Applications
+apps/orbit/scripts/bundle-macos.sh            # → dist/Orbit.app
+apps/orbit/scripts/bundle-macos.sh --install  # also copies to /Applications
 ```
 
 To make Orbit handle `ssh://` links by default on macOS, pick it as the handler
@@ -353,15 +359,15 @@ shortcuts use Ctrl+Shift (Ctrl+C copies when text is selected, Ctrl+V pastes) so
 Ctrl keys still reach the shell.
 
 ```
-vt        orbit-vt, the terminal engine: parser, grid, reflow, selection, search
-pty       orbit-pty, starts programs on a pseudoterminal (ConPTY, openpty)
-app       orbit, the app: renderer, workspace, UI
-cli       orbit-cli, the orbit command: parses system tools, redraws their output
-web       orbit-web, the engine as WebAssembly
-site      the browser playground
-assets    app icon, wordmark and screenshots
-packaging Windows installer and macOS disk image
-scripts   bundling, screenshots and the demo video
+apps/orbit/vt        orbit-vt, the terminal engine: parser, grid, reflow, selection, search
+apps/orbit/pty       orbit-pty, starts programs on a pseudoterminal (ConPTY, openpty)
+apps/orbit/app       orbit, the app: renderer, workspace, UI
+apps/orbit/cli       orbit-cli, the orbit command: parses system tools, redraws their output
+apps/orbit/web       orbit-web, the engine as WebAssembly
+apps/orbit/site      the browser playground
+apps/orbit/assets    app icon, wordmark and screenshots
+apps/orbit/packaging Windows installer and macOS disk image
+apps/orbit/scripts   bundling, screenshots and the demo video
 kit/core             univrs-core: settings, themes, scripts, hosts, fuzzy matching (no UI)
 kit/ui               univrs-ui: palette, controls, icons, menus and backdrops
 kit/assets           bundled fonts and icons
@@ -394,7 +400,7 @@ The mode Orbit ships is fuzzed separately, against invariants, with resizes mixe
 **Faster.** On the same bytes `orbit-vt` parses 1.4 to 3.5 times as fast as the engine
 it replaced, in cells a third smaller. [Numbers and how to reproduce them.](vt/README.md#how-fast-it-is)
 
-**Try it in a browser.** `scripts/site.sh --serve` builds the playground: the same
+**Try it in a browser.** `apps/orbit/scripts/site.sh --serve` builds the playground: the same
 engine, running in a tab, with a shell to poke at it, a live reflow demo, and the
 fuzzer running on your machine.
 
