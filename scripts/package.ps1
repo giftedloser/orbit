@@ -13,7 +13,7 @@ $out = (Resolve-Path $OutDir).Path
 $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { throw "Inno Setup 6 not found at $iscc" }
 if (-not (Get-Command cargo-about -ErrorAction SilentlyContinue)) {
-    throw "cargo-about not found; install it with: cargo install --locked cargo-about@0.9.3"
+    throw "cargo-about not found; install it with: cargo install --locked --features cli cargo-about@0.9.3"
 }
 
 $build = @{
@@ -36,7 +36,7 @@ function New-Notices([string]$App) {
     if ($LASTEXITCODE) { throw "$App third-party notices were not generated" }
     $rule = "=" * 80
     foreach ($extra in @(
-            @("Geist and Geist Mono fonts (SIL Open Font License 1.1)", "kit\assets\fonts\OFL.txt"),
+            @("Geist, Geist Mono and Geist Serif fonts (SIL Open Font License 1.1)", "kit\assets\fonts\OFL.txt"),
             @("Phosphor Icons (MIT)", "kit\assets\icons\LICENSE-phosphor"))) {
         Add-Content -LiteralPath $file -Value ("", $rule, $extra[0], "", (Get-Content -Raw $extra[1]))
     }

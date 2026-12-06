@@ -78,9 +78,7 @@ ORBIT_FUZZ_SEED=12345    cargo test -p orbit-vt --release --test differential   
 Places where orbit-vt deliberately does something different from `alacritty_terminal`
 0.26 and the `vte` 0.15 parser under it, each reduced by the fuzzer to a few bytes.
 Most are small and a few are judgement calls. orbit-vt reproduces the left-hand
-column only in strict mode. They are written up for both projects in
-[`docs/upstream-reports.md`](../docs/upstream-reports.md): the right place for a
-fix is upstream.
+column only in strict mode.
 
 | Input | alacritty_terminal 0.26 | orbit-vt |
 |---|---|---|

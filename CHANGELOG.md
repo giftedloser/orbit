@@ -7,7 +7,7 @@
 Orbit was audited and hardened. A terminal shows output from anything you run, so Orbit now treats that output as untrusted.
 
 - Shell marks (OSC 133) count only when signed with a random per-session key, so program output can't fake a command for Run again or Copy command.
-- Pasted text has ESC and C1 control characters removed before it reaches the shell, so a paste can't break out of bracketed paste and run commands.
+- In bracketed paste mode, pasted text has ESC and the C1 CSI character removed before it reaches the shell, so a paste can't end the paste early and run commands.
 - `file://` links reveal the file in Explorer or Finder instead of opening it, and every link (OSC 8 included) shows its real target on hover.
 - Hosts and users that start with `-` are refused, and `--` goes before ssh and mosh destinations, so a link can't pass flags to ssh, mosh or telnet.
 - A saved password is typed only at the prompt naming that connection's exact `user@host` (OpenSSH's keyboard-interactive prompt included), only once, and never after the first shell prompt.
@@ -18,5 +18,5 @@ Orbit was audited and hardened. A terminal shows output from anything you run, s
 ### License
 
 - Orbit is now under the [PolyForm Shield License 1.0.0](LICENSE), replacing all rights reserved.
-- The installer, the portable zip and Orbit.app include `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`, which lists every open source component Orbit ships with and its license, plus the Geist (OFL) and Phosphor (MIT) licenses.
+- The installer and Orbit.app include `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`, which lists every open source component Orbit ships with and its license, plus the Geist (OFL) and Phosphor (MIT) licenses.
 - The installer's publisher is Marshall Jarvis (giftedloser).
