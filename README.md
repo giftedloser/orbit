@@ -1,34 +1,15 @@
-<p align="center"><b>Status: Alpha, actively developed</b></p>
+<a href="https://loserlabs.dev/orbit"><img src="apps/orbit/assets/brand/card.png" width="100%" alt="Orbit: a fast, local-first terminal for macOS and Windows. Rust, GPUI." /></a>
 
-<p align="center"><img src="apps/orbit/assets/icon/icon-1024.png" width="112" alt=""></p>
+<p align="center"><b>Alpha</b>, in active development · <a href="https://github.com/giftedloser/orbit/releases">Download</a> · <a href="https://loserlabs.dev/orbit">loserlabs.dev/orbit</a> · <a href="LICENSE">PolyForm Shield</a></p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="apps/orbit/assets/brand/wordmark-dark.png">
-    <img src="apps/orbit/assets/brand/wordmark-light.png" width="200" alt="Orbit">
-  </picture>
-</p>
-
-<p align="center">A fast, local-first terminal for macOS and Windows.<br>GPU-rendered, written in Rust, on a terminal engine of its own. No accounts, no telemetry, no AI.</p>
-
-<div align="center">
-
-Part of Univrs, with [Moon](https://github.com/giftedloser/moon) and [Reach](https://github.com/giftedloser/reach).
-
-</div>
-
-<p align="center">
-  <a href="#install"><b>Install</b></a> ·
-  <a href="#a-picture-behind-every-theme">Themes</a> ·
-  <a href="#everything-it-does">Features</a> ·
-  <a href="#its-own-engine">Engine</a> ·
-  <a href="#building-from-source">Build from source</a>
-</p>
+<p align="center">Part of Univrs, with <a href="https://github.com/giftedloser/moon">Moon</a> and <a href="https://github.com/giftedloser/reach">Reach</a>.</p>
 
 <p align="center"><img src="apps/orbit/assets/screenshot-windows.png" alt="Orbit on Windows: two panes, a git log and a failed service check on the left, a deploy that finished in 3.4 seconds on the right"></p>
 
 <p align="center"><img src="apps/orbit/assets/library-windows.png" alt="Orbit with its scripts library docked beside the terminal"></p>
 <p align="center"><sub>Orbit on Windows, and with its library docked. Both are captures of the real app (<code>apps/orbit/scripts/demo</code>).</sub></p>
+
+## Why Orbit
 
 Orbit opens straight into your shell. No sidebars, no rails: just your panes, floating
 as cards. Everything else (scripts, hosts, themes, settings) is one keystroke away and
@@ -39,7 +20,7 @@ gone again once you've used it. Want your scripts and hosts in view? Settings �
 a 50-second guided run in a tab of its own, with made-up output, so nothing of yours
 is touched.
 
-## Why Orbit
+## What it does
 
 - **Fast.** Native Rust on the GPU. Opens in a blink and stays quiet when idle.
 - **Its own engine.** The terminal core is Orbit's, written from scratch and
@@ -54,99 +35,7 @@ is touched.
 - **Private.** No account, no telemetry, no AI. The only network use is optional
   GitHub pull-request status.
 
-## Its own engine
-
-Orbit's terminal engine is its own, top to bottom, in three small crates with almost
-no dependencies:
-
-| | |
-|---|---|
-| [`orbit-vt`](apps/orbit/vt) | The engine: parser, grid, scrollback, reflow, selection, search. No dependencies at all. |
-| [`orbit-pty`](apps/orbit/pty) | Starts the shell on a pseudoterminal: ConPTY on Windows, `openpty` on Unix. |
-| [`orbit-web`](apps/orbit/web) | The engine as a 151 KiB WebAssembly module, for the [browser playground](apps/orbit/site). |
-
-**Checked, not hoped.** `orbit-vt` and `alacritty_terminal` are fed the same generated
-byte streams (text, every escape sequence, garbage) and must end on identical
-screens, cell for cell. That surfaced
-[a dozen places where the two differ](apps/orbit/vt/README.md#where-the-two-engines-differ),
-and `orbit-vt` reproduces
-them only in the compatibility mode the comparison runs in.
-The mode Orbit ships is fuzzed separately, against invariants, with resizes mixed in.
-
-**Faster.** On the same bytes `orbit-vt` parses 1.4 to 3.5 times as fast as the engine
-it replaced, in cells a third smaller. [Numbers and how to reproduce them.](apps/orbit/vt/README.md#how-fast-it-is)
-
-**Try it in a browser.** `apps/orbit/scripts/site.sh --serve` builds the playground: the same
-engine, running in a tab, with a shell to poke at it, a live reflow demo, and the
-fuzzer running on your machine.
-
-## Install
-
-Installers are on the [Releases page](https://github.com/giftedloser/orbit/releases),
-or you can build them yourself (see [Building installers](CONTRIBUTING.md#building-installers)).
-What they do:
-
-- **macOS** (Apple silicon): `Orbit-<version>-macos.dmg`. Open it and drag Orbit
-  into Applications. The build isn't notarized yet, so the first launch needs
-  right-click → Open (or System Settings → Privacy & Security → Open Anyway).
-- **Windows** (x64): `Orbit-<version>-windows-x64-setup.exe`. Installs for your user
-  without an admin prompt (or for all users, if you choose that on the first page).
-  It adds a Start menu entry and **Open in Orbit** to the folder right-click menu.
-  Optional extras: add `orbit` to PATH, a desktop shortcut, and handling `ssh://` and
-  `telnet://` links. Updates install over the top; uninstall from Settings → Apps.
-  The installer isn't code-signed yet, so SmartScreen asks once (More info → Run
-  anyway).
-
-`orbit <folder>` opens a tab in that folder (`orbit .` for the current one).
-
-## A picture behind every theme
-
-Each theme has its own scene, painted in its colours and printed as ordered dither
-behind the text: an orbit for Orbit, ink-wash mountains for Paper, a night sky for
-Midnight, embers, ice, radio rings and more.
-
-<table>
-  <tr>
-    <td><img src="apps/orbit/assets/themes/orbit-light.jpg" alt="Orbit Light"></td>
-    <td><img src="apps/orbit/assets/themes/paper.jpg" alt="Paper"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Orbit Light</sub></td>
-    <td align="center"><sub>Paper</sub></td>
-  </tr>
-  <tr>
-    <td><img src="apps/orbit/assets/themes/midnight.jpg" alt="Midnight"></td>
-    <td><img src="apps/orbit/assets/themes/ember.jpg" alt="Ember"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Midnight</sub></td>
-    <td align="center"><sub>Ember</sub></td>
-  </tr>
-  <tr>
-    <td><img src="apps/orbit/assets/themes/glacier.jpg" alt="Glacier"></td>
-    <td><img src="apps/orbit/assets/themes/signal.jpg" alt="Signal"></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Glacier</sub></td>
-    <td align="center"><sub>Signal</sub></td>
-  </tr>
-</table>
-
-## Getting around
-
-| | macOS | Windows |
-|---|---|---|
-| Command palette (everything) | ⌘P | Ctrl+Shift+P |
-| New tab | ⌘T | Ctrl+Shift+T |
-| Split (builds a grid) | ⌘D | Ctrl+Shift+D |
-| Previous / next command | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
-| Run the last command again | ⌘R | Ctrl+Shift+R |
-| Scripts / Hosts | ⌘⇧S / ⌘⇧H | Ctrl+Shift+S / Ctrl+Shift+H |
-| Themes / Settings | ⌘⇧, / ⌘, | Ctrl+Shift+, / Ctrl+, |
-
-The main ones are [below](#every-shortcut). Settings → Keys lists every one and changes any of them.
-
-## Everything it does
+### In detail
 
 - **Fast.** Native Rust on [GPUI](https://www.gpui.rs) (Metal on macOS, DirectX on
   Windows) with Orbit's own [`orbit-vt`](apps/orbit/vt) engine for VT parsing.
@@ -298,7 +187,21 @@ The main ones are [below](#every-shortcut). Settings → Keys lists every one an
 Typography: Geist Mono for the terminal, Geist for the interface and **Geist Serif**
 (Vercel, Oct 2026) for headings, all bundled.
 
-## Every shortcut
+### Getting around
+
+| | macOS | Windows |
+|---|---|---|
+| Command palette (everything) | ⌘P | Ctrl+Shift+P |
+| New tab | ⌘T | Ctrl+Shift+T |
+| Split (builds a grid) | ⌘D | Ctrl+Shift+D |
+| Previous / next command | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |
+| Run the last command again | ⌘R | Ctrl+Shift+R |
+| Scripts / Hosts | ⌘⇧S / ⌘⇧H | Ctrl+Shift+S / Ctrl+Shift+H |
+| Themes / Settings | ⌘⇧, / ⌘, | Ctrl+Shift+, / Ctrl+, |
+
+The main ones are [below](#every-shortcut). Settings → Keys lists every one and changes any of them.
+
+### Every shortcut
 
 | Action | macOS | Windows |
 |---|---|---|
@@ -340,7 +243,7 @@ command_palette = "cmd-k, cmd-shift-p"   # several bindings
 clear_scrollback = ""                     # remove a binding
 ```
 
-## Configuration
+### Configuration
 
 Everything lives in `~/.config/orbit/` (macOS) or `%APPDATA%\Orbit\` (Windows):
 
@@ -352,7 +255,7 @@ Everything lives in `~/.config/orbit/` (macOS) or `%APPDATA%\Orbit\` (Windows):
 | `themes/*.toml` | Custom themes. **Palette → Export Current Theme** writes an editable copy. |
 | `session.json` | Your last session (written by Orbit; turn off in Settings → Terminal). |
 
-### Shell integration
+#### Shell integration
 
 Orbit loads small prompt hooks (OSC 133 marks) into the shells it starts: zsh via
 `ZDOTDIR`, bash via `PROMPT_COMMAND`, fish via `XDG_DATA_DIRS`, PowerShell via a
@@ -360,7 +263,7 @@ startup command. Your own startup files still run first and unchanged. The hooks
 live in `apps/orbit/app/shell/`. Exit status needs bash 4.4+ (macOS's bundled bash
 3.2 gets blocks without status). Turn it off in **Settings → Terminal**.
 
-### Script parameters
+#### Script parameters
 
 ```
 ping -c {{count:5}} {{host}}         # value with default, required value
@@ -371,7 +274,59 @@ docker ps --format '{{.Names}}'      # not a parameter name, passed through as-i
 Multi-line scripts run line by line. Turn off **Run immediately** to place the text at
 the prompt for review instead. When broadcast is on, a script runs in every pane.
 
-## Building from source
+## Themes
+
+Each theme has its own scene, painted in its colours and printed as ordered dither
+behind the text: an orbit for Orbit, ink-wash mountains for Paper, a night sky for
+Midnight, embers, ice, radio rings and more.
+
+<table>
+  <tr>
+    <td><img src="apps/orbit/assets/themes/orbit-light.jpg" alt="Orbit Light"></td>
+    <td><img src="apps/orbit/assets/themes/paper.jpg" alt="Paper"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Orbit Light</sub></td>
+    <td align="center"><sub>Paper</sub></td>
+  </tr>
+  <tr>
+    <td><img src="apps/orbit/assets/themes/midnight.jpg" alt="Midnight"></td>
+    <td><img src="apps/orbit/assets/themes/ember.jpg" alt="Ember"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Midnight</sub></td>
+    <td align="center"><sub>Ember</sub></td>
+  </tr>
+  <tr>
+    <td><img src="apps/orbit/assets/themes/glacier.jpg" alt="Glacier"></td>
+    <td><img src="apps/orbit/assets/themes/signal.jpg" alt="Signal"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Glacier</sub></td>
+    <td align="center"><sub>Signal</sub></td>
+  </tr>
+</table>
+
+## Install
+
+Installers are on the [Releases page](https://github.com/giftedloser/orbit/releases),
+or you can build them yourself (see [Building installers](CONTRIBUTING.md#building-installers)).
+What they do:
+
+- **macOS** (Apple silicon): `Orbit-<version>-macos.dmg`. Open it and drag Orbit
+  into Applications. The build isn't notarized yet, so the first launch needs
+  right-click → Open (or System Settings → Privacy & Security → Open Anyway).
+- **Windows** (x64): `Orbit-<version>-windows-x64-setup.exe`. Installs for your user
+  without an admin prompt (or for all users, if you choose that on the first page).
+  It adds a Start menu entry and **Open in Orbit** to the folder right-click menu.
+  Optional extras: add `orbit` to PATH, a desktop shortcut, and handling `ssh://` and
+  `telnet://` links. Updates install over the top; uninstall from Settings → Apps.
+  The installer isn't code-signed yet, so SmartScreen asks once (More info → Run
+  anyway).
+
+`orbit <folder>` opens a tab in that folder (`orbit .` for the current one).
+
+## Build from source
 
 Requires a current stable Rust toolchain.
 
@@ -414,6 +369,34 @@ kit/assets           bundled fonts and icons
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for checks, dev tools and releasing, and
 [SECURITY.md](SECURITY.md) to report a vulnerability privately.
+
+## Under the hood
+
+### Its own engine
+
+Orbit's terminal engine is its own, top to bottom, in three small crates with almost
+no dependencies:
+
+| | |
+|---|---|
+| [`orbit-vt`](apps/orbit/vt) | The engine: parser, grid, scrollback, reflow, selection, search. No dependencies at all. |
+| [`orbit-pty`](apps/orbit/pty) | Starts the shell on a pseudoterminal: ConPTY on Windows, `openpty` on Unix. |
+| [`orbit-web`](apps/orbit/web) | The engine as a 151 KiB WebAssembly module, for the [browser playground](apps/orbit/site). |
+
+**Checked, not hoped.** `orbit-vt` and `alacritty_terminal` are fed the same generated
+byte streams (text, every escape sequence, garbage) and must end on identical
+screens, cell for cell. That surfaced
+[a dozen places where the two differ](apps/orbit/vt/README.md#where-the-two-engines-differ),
+and `orbit-vt` reproduces
+them only in the compatibility mode the comparison runs in.
+The mode Orbit ships is fuzzed separately, against invariants, with resizes mixed in.
+
+**Faster.** On the same bytes `orbit-vt` parses 1.4 to 3.5 times as fast as the engine
+it replaced, in cells a third smaller. [Numbers and how to reproduce them.](apps/orbit/vt/README.md#how-fast-it-is)
+
+**Try it in a browser.** `apps/orbit/scripts/site.sh --serve` builds the playground: the same
+engine, running in a tab, with a shell to poke at it, a live reflow demo, and the
+fuzzer running on your machine.
 
 ## Security
 
