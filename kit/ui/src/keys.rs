@@ -59,14 +59,14 @@ pub fn pretty_keys(ks: &str) -> String {
             };
             for m in mods {
                 let s = match (*m, mac) {
-                    ("cmd", true) => "⌘",
+                    ("cmd" | "win" | "super", true) => "⌘",
                     ("ctrl", true) => "⌃",
                     ("alt", true) => "⌥",
                     ("shift", true) => "⇧",
                     ("ctrl", false) => "Ctrl+",
                     ("alt", false) => "Alt+",
                     ("shift", false) => "Shift+",
-                    ("cmd", false) => "Win+",
+                    ("cmd" | "win" | "super", false) => "Win+",
                     _ => "",
                 };
                 out.push_str(s);
@@ -118,4 +118,63 @@ pub fn shortcut_for(
         .iter()
         .find(|b| b.0 == name)
         .map(|b| pretty_keys(if mac { b.2 } else { b.3 }))
+}
+
+/// The keys every family app gives the same job, so a close, a save or a
+/// new tab is the same press in each of them. Each app's key list
+/// takes its keys from here rather than typing them again.
+pub mod family {
+    /// One job's keys: on macOS, on Windows and Linux, and in a terminal on
+    /// Windows and Linux, where plain Ctrl belongs to the shell and the
+    /// family adds Shift (as Windows Terminal does). Empty where a terminal
+    /// has no such job.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Keys {
+        pub mac: &'static str,
+        pub win: &'static str,
+        pub term: &'static str,
+    }
+
+    const fn keys(mac: &'static str, win: &'static str, term: &'static str) -> Keys {
+        Keys { mac, win, term }
+    }
+
+    pub const NEW_TAB: Keys = keys("cmd-t", "ctrl-t", "ctrl-shift-t");
+    pub const NEW_WINDOW: Keys = keys("cmd-shift-n", "ctrl-shift-n", "ctrl-shift-n");
+    pub const SPLIT: Keys = keys("cmd-d", "ctrl-shift-d", "ctrl-shift-d");
+    pub const SAVE: Keys = keys("cmd-s", "ctrl-s", "");
+    pub const CLOSE_TAB: Keys = keys("cmd-w", "ctrl-w", "ctrl-shift-w");
+    pub const COPY: Keys = keys("cmd-c", "ctrl-c", "ctrl-shift-c");
+    pub const PASTE: Keys = keys("cmd-v", "ctrl-v", "ctrl-shift-v");
+    pub const ZOOM_IN: Keys = keys("cmd-=", "ctrl-=", "ctrl-=");
+    pub const ZOOM_OUT: Keys = keys("cmd--", "ctrl--", "ctrl--");
+    pub const ZOOM_RESET: Keys = keys("cmd-0", "ctrl-0", "ctrl-0");
+    pub const QUIT: Keys = keys("cmd-q", "ctrl-q", "ctrl-shift-q");
+
+    pub const ALL: &[Keys] = &[
+        NEW_TAB, NEW_WINDOW, SPLIT, SAVE, CLOSE_TAB, COPY, PASTE, ZOOM_IN, ZOOM_OUT, ZOOM_RESET,
+        QUIT,
+    ];
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn family_keys_parse() {
+        for k in family::ALL {
+            for s in [k.mac, k.win, k.term].into_iter().filter(|s| !s.is_empty()) {
+                assert!(gpui::Keystroke::parse(s).is_ok(), "{s}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_terminal_only_adds_shift() {
+        for k in family::ALL.iter().filter(|k| !k.term.is_empty()) {
+            let plain = k.term.replace("shift-", "");
+            assert_eq!(plain, k.win.replace("shift-", ""), "{k:?}");
+        }
+    }
 }

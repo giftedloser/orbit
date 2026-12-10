@@ -106,7 +106,14 @@ impl ThemeRegistry {
 
     /// The built-ins plus the themes in `dir`, so each app keeps its own.
     pub fn load_from(dir: &std::path::Path) -> Self {
+        Self::load_with(Vec::new(), dir)
+    }
+
+    /// As `load_from`, with `own` after the built-ins: themes only the
+    /// calling app offers.
+    pub fn load_with(own: Vec<Theme>, dir: &std::path::Path) -> Self {
         let mut themes = builtin();
+        themes.extend(own);
         themes.extend(crate::theme_import::popular());
         let mut errors = Vec::new();
         if let Ok(entries) = std::fs::read_dir(dir) {
@@ -162,8 +169,10 @@ impl ThemeRegistry {
     }
 }
 
+/// A theme from its colours: `ui` in `UiPalette`'s order with `accent_fg`
+/// left out and the cursor last, then the terminal's sixteen.
 #[allow(clippy::too_many_arguments)]
-fn theme(
+pub fn theme(
     name: &str,
     light: bool,
     ui: [u32; 17],
@@ -636,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn reach_themes_read_well_and_roundtrip() {
+    fn app_themes_read_well_and_roundtrip() {
         let ratio = |a: Rgb, b: Rgb| {
             let (x, y) = (a.luminance() + 0.05, b.luminance() + 0.05);
             x.max(y) / x.min(y)

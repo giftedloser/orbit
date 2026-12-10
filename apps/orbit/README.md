@@ -218,9 +218,9 @@ The main ones are [below](#every-shortcut). Settings → Keys lists every one an
 | Move focus | ⌘⌥←↑→↓ | Alt+←↑→↓ |
 | Resize pane | ⌘⌃←↑→↓ | Alt+Shift+←↑→↓ |
 | Zoom pane | ⌘⇧↵ | Ctrl+Shift+Enter |
-| Close pane / tab | ⌘W / ⌘⇧W | Ctrl+Shift+W / Ctrl+Alt+W |
+| Close pane / tab | ⌘W / ⌘⇧W | Ctrl+Alt+W / Ctrl+Shift+W |
 | Switch tab | ⌘1…⌘9, ⌃Tab | Alt+1…9, Ctrl+Tab |
-| Rename tab | ⌘⇧R | Ctrl+Alt+R |
+| Rename tab | ⌘⇧R | Ctrl+Alt+Shift+R |
 | Scripts / Hosts library | ⌘⇧S / ⌘⇧H (Tab switches) | Ctrl+Shift+S / Ctrl+Shift+H |
 | New script | ⌘⌥S | Ctrl+Alt+S |
 | Connect to host | ⌘⇧O | Ctrl+Shift+O |

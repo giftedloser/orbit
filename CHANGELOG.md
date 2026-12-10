@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.1 (2026-12-10)
+
+### Changed
+
+- Keys match the rest of Univrs. On Windows, Ctrl+Shift+W closes the tab, as Ctrl+W does in Moon, and Ctrl+Alt+W closes a pane. Rename tab moves to Ctrl+Alt+Shift+R, since Reach takes Ctrl+Alt+R from any app. A key you set yourself stays as you set it.
+
 ## 0.4.0 (2026-11-30)
 
 ### Security

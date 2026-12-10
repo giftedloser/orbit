@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 license = "PolyForm-Shield-1.0.0"
 # Never published to crates.io, which also keeps the crates out of

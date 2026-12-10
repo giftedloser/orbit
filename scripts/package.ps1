@@ -1,8 +1,9 @@
 # Builds the Windows installers with Inno Setup 6:
-#   scripts\package.ps1 [-Apps orbit,moon,reach] [-OutDir <dir>]
-# With no names, all three. Each app's version comes from its Cargo.toml.
+#   scripts\package.ps1 [-Apps <app>,<app>] [-OutDir <dir>]
+# With no names, every app here: each has a packaging\package.psd1 that says
+# what to build. The version comes from the Cargo.toml it names.
 param(
-    [ValidateSet("orbit", "moon", "reach")][string[]]$Apps = @("orbit"),
+    [string[]]$Apps = @(),
     [string]$OutDir = ""
 )
 $ErrorActionPreference = "Stop"
@@ -16,10 +17,13 @@ if (-not (Get-Command cargo-about -ErrorAction SilentlyContinue)) {
     throw "cargo-about not found; install it with: cargo install --locked --features cli cargo-about@0.9.3"
 }
 
-$build = @{
-    orbit = @{ name = "Orbit"; manifest = "Cargo.toml"; crates = @("-p", "orbit", "-p", "orbit-cli"); exe = "orbit-app.exe" }
-    moon  = @{ name = "Moon"; manifest = "apps\moon\app\Cargo.toml"; crates = @("-p", "moon"); exe = "moon-app.exe" }
-    reach = @{ name = "Reach"; manifest = "apps\reach\app\Cargo.toml"; crates = @("-p", "reach"); exe = "reach.exe" }
+$build = @{}
+foreach ($f in Get-ChildItem "$repo\apps\*\packaging\package.psd1") {
+    $build[$f.Directory.Parent.Name] = Import-PowerShellDataFile $f.FullName
+}
+if (-not $Apps) { $Apps = @($build.Keys | Sort-Object) }
+foreach ($app in $Apps) {
+    if (-not $build.ContainsKey($app)) { throw "No app called '$app' here. There is: $(($build.Keys | Sort-Object) -join ', ')" }
 }
 
 # Panic messages carry source paths; write the user folder as ~. A target of

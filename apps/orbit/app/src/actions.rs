@@ -91,21 +91,36 @@ actions!(
     ]
 );
 
+use univrs_ui::keys::family;
 pub use univrs_ui::keys::Binding;
 
+// Keys are expressions, so the family's shared keys (`family::SAVE.win`)
+// can stand in for a literal.
 macro_rules! b {
-    ($name:literal, $action:ident, $mac:literal, $win:literal) => {
-        ($name, || Box::new($action), $mac, $win, None)
-    };
-    ($name:literal, $action:ident, $mac:literal, $win:literal, $ctx:literal) => {
+    ($name:literal, $action:ident, $mac:expr, $win:expr, $ctx:literal) => {
         ($name, || Box::new($action), $mac, $win, Some($ctx))
+    };
+    ($name:literal, $action:ident, $mac:expr, $win:expr) => {
+        ($name, || Box::new($action), $mac, $win, None)
     };
 }
 
 pub fn defaults() -> Vec<Binding> {
     vec![
-        b!("copy", Copy, "cmd-c", "ctrl-shift-c", "Terminal"),
-        b!("paste", Paste, "cmd-v", "ctrl-shift-v", "Terminal"),
+        b!(
+            "copy",
+            Copy,
+            family::COPY.mac,
+            family::COPY.term,
+            "Terminal"
+        ),
+        b!(
+            "paste",
+            Paste,
+            family::PASTE.mac,
+            family::PASTE.term,
+            "Terminal"
+        ),
         b!("select_all", SelectAll, "cmd-a", "ctrl-shift-a", "Terminal"),
         b!(
             "clear_scrollback",
@@ -215,10 +230,12 @@ pub fn defaults() -> Vec<Binding> {
         b!("find", Find, "cmd-f", "ctrl-shift-f", "Terminal"),
         b!("find_next", FindNext, "cmd-g", "f3"),
         b!("find_previous", FindPrevious, "cmd-shift-g", "shift-f3"),
-        b!("new_tab", NewTab, "cmd-t", "ctrl-shift-t"),
+        b!("new_tab", NewTab, family::NEW_TAB.mac, family::NEW_TAB.term),
         b!("new_tab_in_home", NewTabInHome, "cmd-shift-t", "ctrl-alt-t"),
-        b!("close_pane", ClosePane, "cmd-w", "ctrl-shift-w"),
-        b!("close_tab", CloseTab, "cmd-shift-w", "ctrl-alt-w"),
+        // On Windows, Close tab is the family's close, Shift added for the
+        // terminal; the pane alone is Ctrl+Alt+W.
+        b!("close_pane", ClosePane, "cmd-w", "ctrl-alt-w"),
+        b!("close_tab", CloseTab, "cmd-shift-w", family::CLOSE_TAB.term),
         b!("next_tab", NextTab, "ctrl-tab", "ctrl-tab"),
         b!(
             "previous_tab",
@@ -244,7 +261,7 @@ pub fn defaults() -> Vec<Binding> {
         b!("select_last_tab", SelectLastTab, "cmd-9", "alt-9"),
         // Splits along the pane's longer side: right, then down, then
         // right… so pressing it again and again builds a grid.
-        b!("split", Split, "cmd-d", "ctrl-shift-d"),
+        b!("split", Split, family::SPLIT.mac, family::SPLIT.term),
         b!("split_right", SplitRight, "cmd-alt-d", "ctrl-alt-shift-d"),
         b!("split_down", SplitDown, "cmd-shift-d", "ctrl-alt-d"),
         // Push the focused pane's edge that way (the divider beside it).
@@ -292,23 +309,40 @@ pub fn defaults() -> Vec<Binding> {
         b!("show_hosts", ShowHosts, "cmd-shift-h", "ctrl-shift-h"),
         b!("quick_connect", QuickConnect, "cmd-shift-o", "ctrl-shift-o"),
         b!("new_script", NewScript, "cmd-alt-s", "ctrl-alt-s"),
-        b!("rename_tab", RenameTab, "cmd-shift-r", "ctrl-alt-r"),
+        // Shift added to Ctrl+Alt+R, which Reach takes from any app. F2
+        // would be the Windows key, but programs in the terminal need it.
+        b!("rename_tab", RenameTab, "cmd-shift-r", "ctrl-alt-shift-r"),
         b!("open_settings", OpenSettings, "cmd-,", "ctrl-,"),
         b!("pick_theme", PickTheme, "cmd-shift-,", "ctrl-shift-,"),
-        b!("increase_font_size", IncreaseFontSize, "cmd-=", "ctrl-="),
+        b!(
+            "increase_font_size",
+            IncreaseFontSize,
+            family::ZOOM_IN.mac,
+            family::ZOOM_IN.term
+        ),
         b!(
             "increase_font_size_alt",
             IncreaseFontSize,
             "cmd-+",
             "ctrl-+"
         ),
-        b!("decrease_font_size", DecreaseFontSize, "cmd--", "ctrl--"),
-        b!("reset_font_size", ResetFontSize, "cmd-0", "ctrl-0"),
-        b!("new_window", NewWindow, "cmd-n", "ctrl-shift-n"),
+        b!(
+            "decrease_font_size",
+            DecreaseFontSize,
+            family::ZOOM_OUT.mac,
+            family::ZOOM_OUT.term
+        ),
+        b!(
+            "reset_font_size",
+            ResetFontSize,
+            family::ZOOM_RESET.mac,
+            family::ZOOM_RESET.term
+        ),
+        b!("new_window", NewWindow, "cmd-n", family::NEW_WINDOW.term),
         b!("close_window", CloseWindow, "cmd-shift-alt-w", "alt-f4"),
         b!("toggle_full_screen", ToggleFullScreen, "cmd-ctrl-f", "f11"),
         b!("minimize", Minimize, "cmd-m", "ctrl-alt-m"),
-        b!("quit", Quit, "cmd-q", "ctrl-shift-q"),
+        b!("quit", Quit, family::QUIT.mac, family::QUIT.term),
         // overlays
         b!("dismiss", Dismiss, "escape", "escape", "Overlay"),
         b!("confirm", Confirm, "enter", "enter", "Overlay"),

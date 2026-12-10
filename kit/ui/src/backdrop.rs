@@ -39,6 +39,41 @@ pub enum Scene {
     Moon,
     /// A shooting star low in the frame, its tail thinning up and away.
     Comet,
+    /// A scene an app brings of its own.
+    Own(&'static OwnScene),
+}
+
+/// A scene only one app offers: the app paints it, the kit prints it as it
+/// does Moon's and the comet.
+pub struct OwnScene {
+    /// As written in the app's settings.
+    pub name: &'static str,
+    /// As shown in Settings.
+    pub label: &'static str,
+    /// The colour of the dot at (x, y), both 0..1, for an image `aspect`
+    /// wide. The last argument is the dot's dither threshold, 0..1.
+    pub dot: fn(&Look, f32, f32, f32, f32) -> Rgb,
+}
+
+// A scene is its name.
+impl PartialEq for OwnScene {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name
+    }
+}
+
+impl Eq for OwnScene {}
+
+impl std::hash::Hash for OwnScene {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.name.hash(state);
+    }
+}
+
+impl std::fmt::Debug for OwnScene {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.name)
+    }
 }
 
 impl Scene {
@@ -75,6 +110,7 @@ impl Scene {
             Scene::Ring => "ring",
             Scene::Moon => "moon",
             Scene::Comet => "comet",
+            Scene::Own(own) => own.name,
         }
     }
 
@@ -96,6 +132,7 @@ impl Scene {
             Scene::Ring => "Orbit ring",
             Scene::Moon => "Lunar crescent",
             Scene::Comet => "Shooting star",
+            Scene::Own(own) => own.label,
         }
     }
 
@@ -147,20 +184,20 @@ impl Scene {
 pub struct Look {
     pub scene: Scene,
     /// The darkest tone (the terminal's background).
-    deep: u32,
+    pub deep: u32,
     /// The sky: the theme's blue, pushed toward the background.
-    sky: u32,
+    pub sky: u32,
     /// The light itself: the theme's accent.
-    glow: u32,
+    pub glow: u32,
     /// Its hottest core: the accent toward the foreground.
-    hot: u32,
+    pub hot: u32,
     /// The rim of the sky, and aurora curtains: the theme's info and cyan.
-    rim: u32,
-    aura: u32,
+    pub rim: u32,
+    pub aura: u32,
     /// A rare second tint: the theme's magenta.
-    tint: u32,
+    pub tint: u32,
     /// Light themes print the scene as coloured ink on this paper.
-    paper: Option<u32>,
+    pub paper: Option<u32>,
 }
 
 impl Look {
@@ -171,6 +208,11 @@ impl Look {
             "theme" => Scene::for_theme(&theme.name),
             s => Scene::from_name(s)?,
         };
+        Some(Look::of(scene, theme))
+    }
+
+    /// `scene` in `theme`'s colours.
+    pub fn of(scene: Scene, theme: &Theme) -> Look {
         let c = |r: univrs_core::Rgb| u32::from_be_bytes([0, r.r, r.g, r.b]);
         // A light theme's scene is painted at night, then printed on its paper.
         let deep = if theme.light {
@@ -179,7 +221,7 @@ impl Look {
             theme.terminal.background
         };
         let n = &theme.terminal.normal;
-        Some(Look {
+        Look {
             scene,
             deep: c(deep),
             sky: c(n[4].mix(deep, 0.72)),
@@ -189,7 +231,7 @@ impl Look {
             aura: c(n[6]),
             tint: c(n[5]),
             paper: theme.light.then(|| c(theme.terminal.background)),
-        })
+        }
     }
 }
 
@@ -210,10 +252,13 @@ pub fn image(look: Look, slice: Slice) -> Option<Arc<RenderImage>> {
 }
 
 // ── painting ─────────────────────────────────────────────────────────────
+//
+// The helpers an app's own scene needs too are public.
 
-type Rgb = [f32; 3];
+/// Red, green and blue, 0..1.
+pub type Rgb = [f32; 3];
 
-fn rgb(h: u32) -> Rgb {
+pub fn rgb(h: u32) -> Rgb {
     [
         ((h >> 16) & 0xff) as f32 / 255.0,
         ((h >> 8) & 0xff) as f32 / 255.0,
@@ -221,7 +266,7 @@ fn rgb(h: u32) -> Rgb {
     ]
 }
 
-fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+pub fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     [
         a[0] + (b[0] - a[0]) * t,
         a[1] + (b[1] - a[1]) * t,
@@ -229,7 +274,7 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     ]
 }
 
-fn scale(a: Rgb, k: f32) -> Rgb {
+pub fn scale(a: Rgb, k: f32) -> Rgb {
     [a[0] * k, a[1] * k, a[2] * k]
 }
 
@@ -237,9 +282,10 @@ fn add(a: Rgb, b: Rgb) -> Rgb {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-const WHITE: Rgb = [1.0, 1.0, 1.0];
+pub const WHITE: Rgb = [1.0, 1.0, 1.0];
 
-fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
+/// 0 below `e0`, 1 above `e1`, eased between.
+pub fn smooth(e0: f32, e1: f32, x: f32) -> f32 {
     let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
@@ -264,7 +310,8 @@ fn grad(stops: &[(f32, Rgb)], t: f32) -> Rgb {
     stops.last().map_or([0.0; 3], |s| s.1)
 }
 
-fn hash(ix: i64, iy: i64, seed: i64) -> f32 {
+/// A steady random number, 0..1, for a grid cell.
+pub fn hash(ix: i64, iy: i64, seed: i64) -> f32 {
     let mut h = (ix.wrapping_mul(374_761_393))
         .wrapping_add(iy.wrapping_mul(668_265_263))
         .wrapping_add(seed.wrapping_mul(1_442_695_041)) as u32;
@@ -284,7 +331,8 @@ fn vnoise(x: f32, y: f32, seed: i64) -> f32 {
     (a * (1.0 - fx) + b * fx) * (1.0 - fy) + (c * (1.0 - fx) + d * fx) * fy
 }
 
-fn fbm(x: f32, y: f32, seed: i64, octaves: u32) -> f32 {
+/// Layered noise, 0..1.
+pub fn fbm(x: f32, y: f32, seed: i64, octaves: u32) -> f32 {
     let (mut sum, mut amp, mut total, mut f) = (0.0, 1.0, 0.0, 1.0);
     for o in 0..octaves {
         sum += amp * vnoise(x * f, y * f, seed + o as i64);
@@ -424,7 +472,7 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             add(add(base, scale(col, (t * 1.4).clamp(0.0, 1.0))), tint)
         }
         // Printed per dot in `saturn_dot`.
-        Scene::Orbit | Scene::Ring | Scene::Moon | Scene::Comet => deep,
+        Scene::Orbit | Scene::Ring | Scene::Moon | Scene::Comet | Scene::Own(_) => deep,
         Scene::Embers => {
             let px = x * aspect;
             let rise = (-(1.0 - y) / 0.17).exp() * (0.5 + 0.5 * fbm(px * 2.5, y * 1.5, 111, 4));
@@ -1046,7 +1094,8 @@ fn comet_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
     col
 }
 
-/// On a light theme, the night scene's light becomes coloured ink on the/// theme's paper; its darkness becomes the paper itself.
+/// On a light theme, the night scene's light becomes coloured ink on the
+/// theme's paper; its darkness becomes the paper itself.
 fn ink(look: &Look, c: Rgb) -> Rgb {
     let Some(paper) = look.paper else {
         return c;
@@ -1086,7 +1135,7 @@ pub fn render(look: Look, slice: Slice) -> Vec<u8> {
     let aspect = ww / wh;
     let moon_paper = look
         .paper
-        .filter(|_| matches!(look.scene, Scene::Moon | Scene::Comet))
+        .filter(|_| matches!(look.scene, Scene::Moon | Scene::Comet | Scene::Own(_)))
         .map(rgb);
     let mut last: Option<((u32, u32), Rgb)> = None;
     for py in 0..h {
@@ -1105,6 +1154,8 @@ pub fn render(look: Look, slice: Slice) -> Vec<u8> {
                         moon_dot(&look, x, y, aspect, th + 0.5)
                     } else if look.scene == Scene::Comet {
                         comet_dot(&look, x, y, aspect, th + 0.5)
+                    } else if let Scene::Own(own) = look.scene {
+                        (own.dot)(&look, x, y, aspect, th + 0.5)
                     } else if matches!(look.scene, Scene::Orbit | Scene::Ring) {
                         saturn_dot(&look, x, y, aspect, th + 0.5).map(|v| v.clamp(0.0, 1.0))
                     } else {
