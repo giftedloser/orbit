@@ -17,6 +17,42 @@ pub const TITLEBAR_H: f32 = 34.0;
 /// The tab column's width.
 pub const TAB_COLUMN_W: f32 = 190.0;
 const TAB_MIN_W: f32 = 100.0;
+
+/// The buttons that can be hidden, in the order the bar shows them. herdr's
+/// has a setting of its own.
+pub const BUTTONS: &[(&str, &str)] = &[
+    ("scripts", "Scripts"),
+    ("hosts", "Hosts"),
+    ("split", "Split"),
+    ("broadcast", "Broadcast"),
+    ("palette", "Command Palette"),
+    ("settings", "Settings"),
+    ("menu", "Menu"),
+];
+
+/// The space kept after the last button.
+const ACTIONS_END: f32 = 8.0;
+
+/// Where the app menu hangs from: the right corner of its button, which is
+/// the last one before the caption buttons.
+pub fn menu_corner(window: &Window) -> gpui::Point<gpui::Pixels> {
+    let caption = if cfg!(target_os = "macos") {
+        0.0
+    } else {
+        ui::chrome::CAPTION_W
+    };
+    let right = f32::from(window.viewport_size().width) - caption - ACTIONS_END;
+    gpui::point(px(right), px(TITLEBAR_H - 2.0))
+}
+
+/// On Windows the herdr button only appears once herdr is installed.
+pub fn herdr_available(cx: &gpui::App) -> bool {
+    !cfg!(windows)
+        || cx
+            .try_global::<crate::herdr::Herdr>()
+            .and_then(|h| h.state.as_ref())
+            .is_some_and(|s| s.binary.is_some())
+}
 const TAB_GAP: f32 = 4.0;
 
 pub fn render(
@@ -26,8 +62,6 @@ pub fn render(
 ) -> impl IntoElement {
     let p = ui::palette(cx);
     let mac = cfg!(target_os = "macos");
-    let fullscreen = window.is_fullscreen();
-    let leading = if mac && !fullscreen { 80.0 } else { 10.0 };
     let width = f32::from(window.viewport_size().width);
     let compact = !ws.dropdown && width < 520.0;
     let display = ui::display_font(cx);
@@ -39,13 +73,7 @@ pub fn render(
     let herdr_running = herdr
         .and_then(|h| h.state.as_ref())
         .is_some_and(|s| s.server_running);
-    // On Windows the button only appears once herdr is installed.
-    let herdr_installed = herdr
-        .and_then(|h| h.state.as_ref())
-        .is_some_and(|s| s.binary.is_some());
-    let show_herdr = cx.global::<AppState>().settings.appearance.show_herdr
-        && (herdr_installed || !cfg!(windows));
-    let herdr_open = ws.herdr_open;
+    let show_herdr = cx.global::<AppState>().settings.appearance.show_herdr && herdr_available(cx);
     let vertical_tabs = cx.global::<AppState>().settings.appearance.tab_position == "left";
     let show_wordmark = cx.global::<AppState>().settings.appearance.show_wordmark
         && (vertical_tabs || ws.tabs.len() <= 1 || !mac)
@@ -53,7 +81,15 @@ pub fn render(
     let hosts_open = ws.sidebar == Some(super::SidebarPanel::Hosts);
 
     let hidden = &cx.global::<AppState>().settings.appearance.hidden_buttons;
-    let vis = |id: &str| !hidden.iter().any(|h| h == id);
+    let vis = |id: &str| univrs_core::buttons::shown(hidden, id);
+    let menu_button = vis("menu");
+    // No tip over an open menu.
+    let tips = !univrs_ui::menu::is_open(ws);
+    let leading = if mac && !window.is_fullscreen() {
+        80.0
+    } else {
+        10.0
+    };
     let scripts = !compact && vis("scripts");
     let hosts = !compact && vis("hosts");
     let split = (!compact || !show_herdr) && vis("split");
@@ -61,7 +97,7 @@ pub fn render(
     let palette_button = vis("palette");
     let settings = vis("settings");
     let left_any = scripts || hosts || show_herdr;
-    let right_any = split || broadcast_button || palette_button || settings;
+    let right_any = split || broadcast_button || palette_button || settings || menu_button;
     let divider = left_any && right_any;
     let button_count = [
         scripts,
@@ -71,6 +107,7 @@ pub fn render(
         broadcast_button,
         palette_button,
         settings,
+        menu_button,
     ]
     .into_iter()
     .filter(|visible| *visible)
@@ -123,22 +160,31 @@ pub fn render(
 
     let actions = div()
         .occlude()
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|ws, ev: &gpui::MouseDownEvent, w, cx| {
+                ws.titlebar_menu(ev.position, w, cx);
+                cx.stop_propagation();
+            }),
+        )
         .flex_none()
         .flex()
         .items_center()
         .gap(px(2.))
-        .pr(px(8.))
+        .pr(px(ACTIONS_END))
         .when(scripts, |d| {
             d.child(
                 ui::icon_button("tb-scripts", Icon::Scripts, scripts_open, cx)
-                    .tooltip(tip("Scripts", "show_scripts", &overrides))
+                    .when(tips, |d| {
+                        d.tooltip(tip("Scripts", "show_scripts", &overrides))
+                    })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ShowScripts), cx)),
             )
         })
         .when(hosts, |d| {
             d.child(
                 ui::icon_button("tb-hosts", Icon::Server, hosts_open, cx)
-                    .tooltip(tip("Hosts", "show_hosts", &overrides))
+                    .when(tips, |d| d.tooltip(tip("Hosts", "show_hosts", &overrides)))
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ShowHosts), cx)),
             )
         })
@@ -154,7 +200,6 @@ pub fn render(
                     .justify_center()
                     .rounded(px(6.))
                     .cursor_pointer()
-                    .when(herdr_open, |d| d.bg(p.accent_soft))
                     .hover(|s| s.bg(p.hover))
                     // Lit while the server runs: copper with a soft glow.
                     .when(lit, |d| {
@@ -170,15 +215,17 @@ pub fn render(
                         14.,
                         if lit { p.accent } else { p.fg_faint },
                     ))
-                    .tooltip(
-                        ui::Tip::new("herdr")
-                            .line(if lit {
-                                "Server running · click for agents and sessions"
-                            } else {
-                                "Server stopped · click to start it"
-                            })
-                            .build(),
-                    )
+                    .when(tips, |d| {
+                        d.tooltip(
+                            ui::Tip::new("herdr")
+                                .line(if lit {
+                                    "Server running · click for agents and sessions"
+                                } else {
+                                    "Server stopped · click to start it"
+                                })
+                                .build(),
+                        )
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_herdr(cx))),
             )
         })
@@ -188,33 +235,47 @@ pub fn render(
         .when(split, |d| {
             d.child(
                 ui::icon_button("tb-split", Icon::SplitRight, false, cx)
-                    .tooltip(tip("Split", "split", &overrides))
+                    .when(tips, |d| d.tooltip(tip("Split", "split", &overrides)))
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(Split), cx)),
             )
         })
         .when(broadcast_button, |d| {
             d.child(
                 ui::icon_button("tb-broadcast", Icon::Broadcast, broadcast, cx)
-                    .tooltip(tip(
-                        "Broadcast input to all panes",
-                        "toggle_broadcast",
-                        &overrides,
-                    ))
+                    .when(tips, |d| {
+                        d.tooltip(tip(
+                            "Broadcast input to all panes",
+                            "toggle_broadcast",
+                            &overrides,
+                        ))
+                    })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleBroadcast), cx)),
             )
         })
         .when(palette_button, |d| {
             d.child(
                 ui::icon_button("tb-palette", Icon::Command, false, cx)
-                    .tooltip(tip("Command palette", "command_palette", &overrides))
+                    .when(tips, |d| {
+                        d.tooltip(tip("Command palette", "command_palette", &overrides))
+                    })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(CommandPalette), cx)),
             )
         })
         .when(settings, |d| {
             d.child(
                 ui::icon_button("tb-settings", Icon::Settings, false, cx)
-                    .tooltip(tip("Settings", "open_settings", &overrides))
+                    .when(tips, |d| {
+                        d.tooltip(tip("Settings", "open_settings", &overrides))
+                    })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenSettings), cx)),
+            )
+        })
+        .when(menu_button, |d| {
+            let open = univrs_ui::menu::is_app_open(ws);
+            d.child(
+                ui::icon_button("tb-menu", Icon::Menu, open, cx)
+                    .when(!open, |b| b.tooltip(tip("Menu", "app_menu", &overrides)))
+                    .on_click(cx.listener(|ws, _, w, cx| ws.toggle_app_menu(w, cx))),
             )
         });
 
@@ -234,6 +295,13 @@ pub fn render(
                 }
             })
         })
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|ws, ev: &gpui::MouseDownEvent, w, cx| {
+                ws.titlebar_menu(ev.position, w, cx);
+                cx.stop_propagation();
+            }),
+        )
         .child(div().w(px(leading)).flex_none())
         .child(
             div()
@@ -573,7 +641,10 @@ pub fn tab_element(
                     }
                 })),
         )
-        .when_some(tip, |d, tip| d.tooltip(tip.build()))
+        // No tip over an open menu.
+        .when_some(tip.filter(|_| !univrs_ui::menu::is_open(ws)), |d, tip| {
+            d.tooltip(tip.build())
+        })
         .into_any_element()
 }
 

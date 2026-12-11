@@ -198,6 +198,7 @@ Typography: Geist Mono for the terminal, Geist for the interface and **Geist Ser
 | | macOS | Windows |
 |---|---|---|
 | Command palette (everything) | ⌘P | Ctrl+Shift+P |
+| Menu (☰) | ⌘⇧M | Ctrl+Shift+M |
 | New tab | ⌘T | Ctrl+Shift+T |
 | Split (builds a grid) | ⌘D | Ctrl+Shift+D |
 | Previous / next command | ⌘↑ / ⌘↓ | Ctrl+Shift+↑ / ↓ |

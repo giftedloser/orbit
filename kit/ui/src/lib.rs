@@ -27,7 +27,7 @@ use gpui::{
 pub use host::{install, still, UiHost};
 pub use icons::{icon, Icon};
 pub use theme::{hsla, mix, Palette};
-pub use tip::{tip, tip_for, Tip};
+pub use tip::{tip, tip_for, Tip, TipSide, Tipped};
 
 pub const CTRL_H: f32 = 24.0;
 pub const RADIUS: f32 = 5.0;
@@ -131,7 +131,8 @@ pub fn button(
         .child(label.into())
 }
 
-/// Square icon-only button for toolbars.
+/// Square icon-only button for toolbars. One that's on takes the theme's
+/// accent, with nothing shaded behind it.
 pub fn icon_button(id: impl Into<ElementId>, i: Icon, active: bool, cx: &App) -> Stateful<Div> {
     let p = palette(cx);
     let color = if active { p.accent } else { p.fg_dim };
@@ -145,7 +146,6 @@ pub fn icon_button(id: impl Into<ElementId>, i: Icon, active: bool, cx: &App) ->
         .justify_center()
         .rounded(px(RADIUS))
         .cursor_pointer()
-        .when(active, |d| d.bg(p.accent_soft))
         .hover(move |s| s.bg(p.hover).text_color(hover_fg))
         .child(icon(i, 13., color))
 }

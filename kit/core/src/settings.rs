@@ -253,6 +253,7 @@ impl Settings {
         a.background_opacity = a.background_opacity.clamp(0.3, 1.0);
         a.pane_gap = a.pane_gap.clamp(0.0, 16.0);
         a.backdrop_strength = a.backdrop_strength.clamp(0.05, 0.8);
+        crate::buttons::keep_a_way_in(&mut a.hidden_buttons);
         self.terminal.scrollback = self.terminal.scrollback.min(500_000);
         self
     }

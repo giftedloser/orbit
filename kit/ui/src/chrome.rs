@@ -3,6 +3,9 @@
 use crate::{icon, palette, Icon};
 use gpui::{div, prelude::*, px, App, Window};
 
+/// The width the three caption buttons take.
+pub const CAPTION_W: f32 = 138.0;
+
 /// Minimize, maximize/restore and close, 46px wide each, full bar height.
 pub fn caption_buttons(window: &Window, cx: &App) -> impl IntoElement {
     caption_buttons_with_close(window, cx, |w, _| w.remove_window())

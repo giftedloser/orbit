@@ -1,6 +1,7 @@
 //! The window: titlebar with tabs, pane cards, library sheet, status bar
 //! and the overlay layer (palette, dialogs, settings).
 
+mod app_menu;
 pub mod context_menu;
 mod dialog_ui;
 mod dialogs;
@@ -2027,6 +2028,13 @@ impl Workspace {
             AppState::update_settings(cx, |s| s.appearance.theme = name);
             return;
         }
+        // "menu:Commands" opens the app menu, with that submenu open.
+        if let Some(path) = step.strip_prefix("menu:") {
+            self.toggle_app_menu(window, cx);
+            let path: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+            univrs_ui::menu::open_path(self, &path, cx);
+            return;
+        }
         if let Some(q) = step.strip_prefix("query:") {
             if let Some(Overlay::Palette(p)) = &self.overlay {
                 let q = q.to_string();
@@ -3062,6 +3070,7 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, w, cx| this.open_settings(w, cx)))
+            .on_action(cx.listener(|this, _: &AppMenu, w, cx| this.app_menu_key(w, cx)))
             .on_action(cx.listener(|this, _: &Find, w, cx| this.open_find(w, cx)))
             .on_action(cx.listener(|this, _: &FindNext, _, cx| {
                 if let Some(p) = this.focused_pane() {

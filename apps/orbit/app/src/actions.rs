@@ -67,6 +67,7 @@ actions!(
         ResizeDown,
         ToggleBroadcast,
         CommandPalette,
+        AppMenu,
         ToggleSidebar,
         ShowScripts,
         ShowHosts,
@@ -304,6 +305,8 @@ pub fn defaults() -> Vec<Binding> {
             "cmd-shift-p",
             "ctrl-shift-space"
         ),
+        // F10 and Alt belong to what runs in the terminal.
+        b!("app_menu", AppMenu, "cmd-shift-m", "ctrl-shift-m"),
         b!("toggle_sidebar", ToggleSidebar, "cmd-b", "ctrl-shift-b"),
         b!("show_scripts", ShowScripts, "cmd-shift-s", "ctrl-shift-s"),
         b!("show_hosts", ShowHosts, "cmd-shift-h", "ctrl-shift-h"),

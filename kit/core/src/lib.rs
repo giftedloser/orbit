@@ -2,6 +2,7 @@
 //! Orbit's settings, scripts library and saved hosts, and fuzzy matching.
 //! No GPUI dependency lives here.
 
+pub mod buttons;
 pub mod color;
 pub mod fuzzy;
 pub mod hosts;

@@ -21,8 +21,10 @@ pub enum Icon {
     Play,
     Edit,
     Trash,
+    ChevronLeft,
     ChevronRight,
     ChevronDown,
+    Menu,
     Folder,
     Lock,
     Maximize,
@@ -155,8 +157,10 @@ impl Icon {
             Icon::Play => "play",
             Icon::Edit => "edit",
             Icon::Trash => "trash",
+            Icon::ChevronLeft => "chevron-left",
             Icon::ChevronRight => "chevron-right",
             Icon::ChevronDown => "chevron-down",
+            Icon::Menu => "menu",
             Icon::Folder => "folder",
             Icon::Lock => "lock",
             Icon::Maximize => "maximize",
@@ -289,8 +293,10 @@ impl Icon {
             Icon::Play => ph!("play"),
             Icon::Edit => ph!("edit"),
             Icon::Trash => ph!("trash"),
+            Icon::ChevronLeft => icon_svg!(r#"<path d="m15 5-7 7 7 7" stroke-width="2.25"/>"#),
             Icon::ChevronRight => ph!("chevron-right"),
             Icon::ChevronDown => ph!("chevron-down"),
+            Icon::Menu => icon_svg!(r#"<path d="M4 7h16M4 12h16M4 17h16" stroke-width="2"/>"#),
             Icon::Folder => ph!("folder"),
             Icon::Lock => ph!("lock"),
             Icon::Maximize => ph!("maximize"),
@@ -506,7 +512,7 @@ impl Icon {
     }
 }
 
-const ALL: [Icon; 115] = [
+const ALL: [Icon; 117] = [
     Icon::Terminal,
     Icon::Plus,
     Icon::Close,
@@ -522,8 +528,10 @@ const ALL: [Icon; 115] = [
     Icon::Play,
     Icon::Edit,
     Icon::Trash,
+    Icon::ChevronLeft,
     Icon::ChevronRight,
     Icon::ChevronDown,
+    Icon::Menu,
     Icon::Folder,
     Icon::Lock,
     Icon::Maximize,

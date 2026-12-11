@@ -848,7 +848,7 @@ impl SettingsView {
     /// A live miniature of the window, redrawn from the current settings.
     fn layout_preview(a: &univrs_core::settings::Appearance, cx: &App) -> impl IntoElement {
         let p = ui::palette(cx);
-        let vis = |id: &str| !a.hidden_buttons.iter().any(|h| h == id);
+        let vis = |id: &str| univrs_core::buttons::shown(&a.hidden_buttons, id);
         let gap = (a.pane_gap * 0.6).max(0.0);
         let cards = a.pane_gap >= 0.5;
         let headers = a.pane_headers != "never";
@@ -944,7 +944,8 @@ impl SettingsView {
                     .child(btn(vis("split")))
                     .child(btn(vis("broadcast")))
                     .child(btn(vis("palette")))
-                    .child(btn(vis("settings"))),
+                    .child(btn(vis("settings")))
+                    .child(btn(vis("menu"))),
             )
             // Panes, with the tab column when tabs are on the left.
             .child(
@@ -1034,13 +1035,9 @@ impl SettingsView {
                              label: &'static str,
                              hint: Option<&'static str>,
                              cx: &mut Context<Self>| {
-            let on = !a.hidden_buttons.iter().any(|h| h == id);
+            let on = univrs_core::buttons::shown(&a.hidden_buttons, id);
             Self::toggle(elem, label, hint, on, cx, move |s| {
-                if let Some(i) = s.appearance.hidden_buttons.iter().position(|h| h == id) {
-                    s.appearance.hidden_buttons.remove(i);
-                } else {
-                    s.appearance.hidden_buttons.push(id.to_string());
-                }
+                univrs_core::buttons::toggle(&mut s.appearance.hidden_buttons, id)
             })
         };
         let headers = ui::segmented(
@@ -1265,6 +1262,13 @@ impl SettingsView {
                 "settings",
                 "Settings button",
                 Some("Settings stay on ⌘, either way."),
+                cx,
+            ))
+            .child(button_toggle(
+                "btn-menu",
+                "menu",
+                "Menu button",
+                Some("Everything Orbit does. The menu and Settings buttons are never both hidden."),
                 cx,
             ))
             .into_any_element()
