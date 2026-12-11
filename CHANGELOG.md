@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 (2026-12-11)
 
 - An icon that's on takes the theme's accent, with no shaded box behind it.
 - A menu button (☰) at the right end of the title bar holds everything Orbit does, with shortcuts beside it. Ctrl+Shift+M opens it from the keyboard (⌘⇧M on a Mac); F10 and Alt still go to the programs you run.

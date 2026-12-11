@@ -3790,7 +3790,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "orbit"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -3825,7 +3825,7 @@ dependencies = [
 
 [[package]]
 name = "orbit-cli"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "orbit-pty",
  "orbit-vt",
@@ -6036,7 +6036,7 @@ checksum = "ca718471876992059f251e33aafc334346ada08042b7661dd1fe313a9bced557"
 
 [[package]]
 name = "univrs-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "dirs 5.0.1",
@@ -6046,7 +6046,7 @@ dependencies = [
 
 [[package]]
 name = "univrs-ui"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "gpui",
  "image",
