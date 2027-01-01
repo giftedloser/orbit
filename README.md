@@ -1,4 +1,4 @@
-<a href="https://loserlabs.dev/orbit"><img src="apps/orbit/assets/brand/card.png" width="100%" alt="Orbit: a fast, local-first terminal for macOS and Windows. Rust, GPUI." /></a>
+<a href="https://loserlabs.dev/orbit"><img src="apps/orbit/assets/brand/card.webp" width="100%" alt="Orbit: a terminal, on an engine I wrote from scratch. Windows, macOS." /></a>
 
 <p align="center">
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-EC7A3A?style=flat-square&labelColor=0A0B0D">

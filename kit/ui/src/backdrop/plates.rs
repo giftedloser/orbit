@@ -65,14 +65,40 @@ macro_rules! plate {
         pub const $id: Scene = Scene::Own(&OwnScene {
             name: $name,
             label: $label,
-            dot: |look, x, y, aspect, th| $paint(look, x * aspect, y, aspect).print(look, th),
+            dot: |look, x, y, aspect, th| {
+                let (x, aspect) = strip(x, aspect);
+                $paint(look, x * aspect, y, aspect).print(look, th)
+            },
         });
     };
 }
 
+/// Narrower than this, a print is a strip a few dots wide, as in Reach's
+/// rail.
+const STRIP: f32 = 0.12;
+/// How much wider than its strip a plate is drawn, and the place in it that
+/// goes in the strip's middle. The plates keep their subject right of centre.
+const STRIP_ZOOM: f32 = 1.7;
+const STRIP_MIDDLE: f32 = 0.78;
+
+/// Where a strip's `x`, 0 to 1 across it, falls in its plate, and the
+/// plate's aspect. Anything wider is left as it is.
+fn strip(x: f32, aspect: f32) -> (f32, f32) {
+    if aspect < STRIP {
+        ((x - 0.5) / STRIP_ZOOM + STRIP_MIDDLE, aspect * STRIP_ZOOM)
+    } else {
+        (x, aspect)
+    }
+}
+
 plate!(RINGS, "rings", "Ring plane", rings);
 plate!(EARTHRISE, "earthrise", "Earthrise", earthrise);
-plate!(METEORS, "meteors", "Meteor shower", meteors);
+/// Has a strip of its own, so it isn't made with `plate!`.
+pub const METEORS: Scene = Scene::Own(&OwnScene {
+    name: "meteors",
+    label: "Meteor shower",
+    dot: |look, x, y, aspect, th| meteors(look, x * aspect, y, aspect).print(look, th),
+});
 plate!(TRANSIT, "transit", "Transit", transit);
 plate!(SPIRAL, "spiral", "Spiral galaxy", spiral);
 plate!(STORM, "storm", "Great storm", storm);
@@ -267,6 +293,9 @@ fn earthrise(look: &Look, px: f32, y: f32, aspect: f32) -> Dot {
 
 /// Reach: a shower falling out of one corner of the sky.
 fn meteors(look: &Look, px: f32, y: f32, aspect: f32) -> Dot {
+    if aspect < STRIP {
+        return meteor_strip(look, px, y, aspect);
+    }
     let glow = rgb(look.glow);
     // Every streak points back at the same spot, off the top left.
     let (ox, oy) = (aspect * 0.12 - 0.55 * aspect.min(1.), -0.75);
@@ -324,6 +353,44 @@ fn meteors(look: &Look, px: f32, y: f32, aspect: f32) -> Dot {
         }
     }
     Dot::new(light.max(stars(px, y, 1731, 0.0034)), glow).air(air, glow)
+}
+
+/// Where the strip's star is, and where its trail starts.
+const STRIP_HEAD: f32 = 0.84;
+const STRIP_TOP: f32 = 0.30;
+
+/// The meteors in a strip a few dots wide, such as Reach's rail: one star
+/// at the foot of its trail, sized to the width, which is all there is.
+fn meteor_strip(look: &Look, px: f32, y: f32, aspect: f32) -> Dot {
+    let glow = rgb(look.glow);
+    let u = px / aspect - 0.5;
+    let v = (y - STRIP_HEAD) / aspect;
+    let (mut light, mut air) = (0f32, 0f32);
+    // The trail, a dot wide, its dust widening toward the star.
+    let t = (y - STRIP_TOP) / (STRIP_HEAD - STRIP_TOP);
+    if (0. ..1.).contains(&t) {
+        let grain = 0.55 + 0.45 * fbm(u * 5., y / aspect * 1.4, 1711, 2);
+        light = 0.72 * bell(u, 0.045 + 0.030 * t) * t.powf(0.7);
+        light = light.max(0.60 * bell(u, 0.08 + 0.17 * t) * t.powf(1.6) * grain);
+        air = 0.16 * bell(u, 0.40) * t.powi(3);
+    }
+    // Two small ones far behind it, either side.
+    for (at, end, long) in [(-0.30, 0.44, 0.07), (0.30, 0.60, 0.09)] {
+        let back = (end - y) / long;
+        if (0. ..1.).contains(&back) {
+            light = light.max(0.70 * bell(u - at, 0.05) * (1. - back).powf(1.2));
+        }
+    }
+    // The star: four curved points, the width of the strip, and its rays.
+    let d = u.hypot(v);
+    let points = (u.abs() / 0.56).powf(0.66) + (v.abs() / 0.80).powf(0.66);
+    let star = smooth(1.06, 0.72, points);
+    let ray = |along: f32, across: f32, reach: f32| {
+        (1. - along.abs() / reach).max(0.).powf(0.6) * bell(across, 0.045)
+    };
+    light = light.max(star).max(ray(u, v, 0.50)).max(ray(v, u, 1.45));
+    air = air.max(0.45 * (-(d / 0.42).powi(2)).exp());
+    Dot::new(light.max(stars(px, y, 1731, 0.012)), glow).air(air, glow)
 }
 
 /// The eclipse's sibling: a small world crossing the face of its sun.
@@ -1549,6 +1616,21 @@ pub(super) fn lively(scene: Scene) -> bool {
 /// the same geometry the print uses. `phase` runs 0 to 1 and joins up.
 /// `dot` takes a place, a width (both in window heights) and a strength.
 pub(super) fn live(scene: Scene, aspect: f32, phase: f32, mut dot: impl FnMut(f32, f32, f32, f32)) {
+    // A strip shows the middle of a wider plate: put its light there too.
+    let shown = aspect;
+    let aspect = if scene == METEORS {
+        aspect
+    } else {
+        strip(0., aspect).1
+    };
+    let mut dot = |x: f32, y: f32, width: f32, strength: f32| {
+        let x = if aspect == shown {
+            x
+        } else {
+            ((x / aspect - STRIP_MIDDLE) * STRIP_ZOOM + 0.5) * shown
+        };
+        dot(x, y, width, strength)
+    };
     let turned = phase * TAU;
     if scene == RINGS {
         // Ice catching the sun as it rides round the two broad bands.
@@ -1591,14 +1673,19 @@ pub(super) fn live(scene: Scene, aspect: f32, phase: f32, mut dot: impl FnMut(f3
         }
     } else if scene == METEORS {
         // Sparks shed from the head, back along the trail.
-        let (ox, oy) = (aspect * 0.12 - 0.55 * aspect.min(1.), -0.75);
-        let (hx, hy) = (aspect * 0.70, 0.76);
+        let ((ox, oy), (hx, hy), broad) = if aspect < STRIP {
+            let x = aspect * 0.5;
+            ((x, STRIP_TOP), (x, STRIP_HEAD), aspect * 0.5)
+        } else {
+            let x = aspect * 0.12 - 0.55 * aspect.min(1.);
+            ((x, -0.75), (aspect * 0.70, 0.76), 0.05)
+        };
         let (vx, vy) = (ox - hx, oy - hy);
         let len = vx.hypot(vy);
         for i in 0..72 {
             let t = (phase * (2 + i % 3) as f32 + hash(i, 0, 5301)).fract();
-            let side = 0.05 * (hash(i, 1, 5301) - 0.5) * (0.25 + t);
-            let along = 0.80 * t;
+            let side = broad * (hash(i, 1, 5301) - 0.5) * (0.25 + t);
+            let along = 0.80 * t * len.min(1.);
             dot(
                 hx + (vx * along - vy * side) / len,
                 hy + (vy * along + vx * side) / len,

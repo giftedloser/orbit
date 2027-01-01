@@ -1518,6 +1518,28 @@ mod tests {
     }
 
     #[test]
+    fn a_strip_shows_the_meteor_in_its_middle() {
+        // Reach's rail: the brightest dot is the star, near the middle of
+        // the strip and well down it.
+        for name in ["Reach", "Orbit"] {
+            let look = Look::new("meteors", &theme(name)).unwrap();
+            let (w, h) = (46u32, 1170u32);
+            let px = render(look, whole(w, h));
+            let row = |y: u32| -> u32 {
+                (0..w)
+                    .map(|x| {
+                        let i = ((y * w + x) * 4) as usize;
+                        px[i] as u32 + px[i + 1] as u32 + px[i + 2] as u32
+                    })
+                    .sum()
+            };
+            let star: u32 = (960..1005).map(row).sum();
+            let sky: u32 = (1080..1125).map(row).sum();
+            assert!(star > sky * 3, "{name}: star {star}, sky {sky}");
+        }
+    }
+
+    #[test]
     fn slices_line_up_with_the_whole() {
         let look = copper_look("horizon");
         let part = Slice {
