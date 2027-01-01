@@ -7,7 +7,7 @@ fn main() {
             let mut res = winresource::WindowsResource::new();
             res.set_icon("../assets/icon/orbit.ico");
             res.set("ProductName", "Orbit");
-            res.set("FileDescription", "Orbit terminal");
+            res.set("FileDescription", "Orbit");
             if let Err(e) = res.compile() {
                 println!("cargo:warning=could not embed icon: {e}");
             }

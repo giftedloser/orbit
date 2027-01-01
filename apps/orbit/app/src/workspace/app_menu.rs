@@ -46,31 +46,32 @@ impl Workspace {
 
     fn app_menu(&self, window: &Window, cx: &App) -> Vec<Entry> {
         vec![
-            act("New Tab", Some(Icon::Plus), "new_tab", cx, || {
+            act("New tab", Some(Icon::Plus), "new_tab", cx, || {
                 Box::new(NewTab)
             }),
             act(
-                "New Window",
+                "New window",
                 Some(Icon::AppWindow),
                 "new_window",
                 cx,
                 || Box::new(NewWindow),
             ),
             act(
-                "Connect to Host…",
+                "Connect to host…",
                 Some(Icon::Plug),
                 "quick_connect",
                 cx,
                 || Box::new(QuickConnect),
             ),
             Entry::Separator,
-            sub("Tabs and Panes", Some(Icon::Columns), self.panes_menu(cx)),
+            sub("Tabs and panes", Some(Icon::Columns), self.panes_menu(cx)),
             sub("Commands", Some(Icon::Terminal), self.commands_menu(cx)),
             sub("Library", Some(Icon::Scripts), self.library_menu(cx)),
             sub("View", Some(Icon::Eye), view_menu(window, cx)),
+            sub("Advanced", Some(Icon::Sliders), advanced_menu(cx)),
             Entry::Separator,
             act(
-                "Command Palette",
+                "Command palette",
                 Some(Icon::Command),
                 "command_palette",
                 cx,
@@ -86,7 +87,6 @@ impl Workspace {
                 cx,
                 || Box::new(OpenSettings),
             ),
-            sub("Advanced", Some(Icon::Sliders), advanced_menu(cx)),
             Entry::Separator,
             sub("Help", Some(Icon::Mark), help_menu(cx)),
             act("Quit Orbit", Some(Icon::Close), "quit", cx, || {
@@ -101,38 +101,38 @@ impl Workspace {
         let split = tab.is_some_and(|t| t.root.leaves().len() > 1);
         let several = self.tabs.len() > 1;
         vec![
-            act("Split Right", None, "split_right", cx, || {
+            act("Split right", None, "split_right", cx, || {
                 Box::new(SplitRight)
             })
             .enabled(open),
-            act("Split Down", None, "split_down", cx, || Box::new(SplitDown)).enabled(open),
-            act("Zoom Pane", None, "toggle_zoom_pane", cx, || {
+            act("Split down", None, "split_down", cx, || Box::new(SplitDown)).enabled(open),
+            act("Zoom pane", None, "toggle_zoom_pane", cx, || {
                 Box::new(ToggleZoomPane)
             })
             .checked(tab.is_some_and(|t| t.zoomed.is_some()))
             .enabled(split),
-            act("Broadcast Input", None, "toggle_broadcast", cx, || {
+            act("Broadcast input", None, "toggle_broadcast", cx, || {
                 Box::new(ToggleBroadcast)
             })
             .checked(tab.is_some_and(|t| t.broadcast))
             .enabled(split),
             Entry::Separator,
-            act("All Tabs", None, "show_overview", cx, || {
+            act("All tabs", None, "show_overview", cx, || {
                 Box::new(ShowOverview)
             })
             .enabled(open),
-            act("Next Tab", None, "next_tab", cx, || Box::new(NextTab)).enabled(several),
-            act("Previous Tab", None, "previous_tab", cx, || {
+            act("Next tab", None, "next_tab", cx, || Box::new(NextTab)).enabled(several),
+            act("Previous tab", None, "previous_tab", cx, || {
                 Box::new(PreviousTab)
             })
             .enabled(several),
-            act("Rename Tab…", None, "rename_tab", cx, || {
+            act("Rename tab…", None, "rename_tab", cx, || {
                 Box::new(RenameTab)
             })
             .enabled(open),
             Entry::Separator,
-            act("Close Pane", None, "close_pane", cx, || Box::new(ClosePane)).enabled(open),
-            act("Close Tab", None, "close_tab", cx, || Box::new(CloseTab)).enabled(open),
+            act("Close pane", None, "close_pane", cx, || Box::new(ClosePane)).enabled(open),
+            act("Close tab", None, "close_tab", cx, || Box::new(CloseTab)).enabled(open),
         ]
     }
 
@@ -141,36 +141,36 @@ impl Workspace {
         let on = |label, binding, make| act(label, None, binding, cx, make).enabled(open);
         vec![
             on("Find…", "find", || Box::new(Find)),
-            on("Pick a Link, Path or Hash", "show_hints", || {
+            on("Pick a link, path or hash", "show_hints", || {
                 Box::new(ShowHints)
             }),
             Entry::Separator,
-            on("Previous Command", "previous_command", || {
+            on("Previous command", "previous_command", || {
                 Box::new(PreviousCommand)
             }),
-            on("Next Command", "next_command", || Box::new(NextCommand)),
-            on("Previous Failed", "previous_failed_command", || {
+            on("Next command", "next_command", || Box::new(NextCommand)),
+            on("Previous failed", "previous_failed_command", || {
                 Box::new(PreviousFailedCommand)
             }),
-            on("Next Failed", "next_failed_command", || {
+            on("Next failed", "next_failed_command", || {
                 Box::new(NextFailedCommand)
             }),
             Entry::Separator,
-            on("Run Last Again", "rerun_command", || Box::new(RerunCommand)),
-            on("Copy Last Output", "copy_command_output", || {
+            on("Run last again", "rerun_command", || Box::new(RerunCommand)),
+            on("Copy last output", "copy_command_output", || {
                 Box::new(CopyCommandOutput)
             }),
-            on("Copy Last as Image", "copy_command_image", || {
+            on("Copy last as image", "copy_command_image", || {
                 Box::new(CopyCommandImage)
             }),
             Entry::Separator,
-            on("Collapse or Expand Output", "toggle_fold", || {
+            on("Collapse or expand output", "toggle_fold", || {
                 Box::new(ToggleFold)
             }),
-            on("Collapse or Expand All", "toggle_all_folds", || {
+            on("Collapse or expand all", "toggle_all_folds", || {
                 Box::new(ToggleAllFolds)
             }),
-            on("Clear Scrollback", "clear_scrollback", || {
+            on("Clear scrollback", "clear_scrollback", || {
                 Box::new(ClearScrollback)
             }),
         ]
@@ -185,10 +185,10 @@ impl Workspace {
             act("Hosts", None, "show_hosts", cx, || Box::new(ShowHosts))
                 .checked(self.sidebar == Some(SidebarPanel::Hosts)),
             Entry::Separator,
-            act("New Script…", None, "new_script", cx, || {
+            act("New script…", None, "new_script", cx, || {
                 Box::new(NewScript)
             }),
-            act("New Host…", None, "", cx, || Box::new(NewHost)),
+            act("New host…", None, "", cx, || Box::new(NewHost)),
         ]
     }
 
@@ -239,7 +239,7 @@ impl Workspace {
             })
             .checked(a.show_wordmark),
             Entry::Separator,
-            item("Layout Settings…", None, None, cx, |ws, w, cx| {
+            item("Layout settings…", None, None, cx, |ws, w, cx| {
                 ws.settings_at("layout", w, cx)
             }),
         ]);
@@ -255,15 +255,15 @@ fn view_menu(window: &Window, cx: &App) -> Vec<Entry> {
         act("Smaller", None, "decrease_font_size", cx, || {
             Box::new(DecreaseFontSize)
         }),
-        act("Actual Size", None, "reset_font_size", cx, || {
+        act("Actual size", None, "reset_font_size", cx, || {
             Box::new(ResetFontSize)
         }),
         Entry::Separator,
-        act("Full Screen", None, "toggle_full_screen", cx, || {
+        act("Full screen", None, "toggle_full_screen", cx, || {
             Box::new(ToggleFullScreen)
         })
         .checked(window.is_fullscreen()),
-        item("Title Bar…", None, None, cx, |ws, w, cx| {
+        item("Title bar…", None, None, cx, |ws, w, cx| {
             ws.settings_at("layout", w, cx)
         }),
     ]
@@ -271,13 +271,13 @@ fn view_menu(window: &Window, cx: &App) -> Vec<Entry> {
 
 fn advanced_menu(cx: &App) -> Vec<Entry> {
     vec![
-        act("Open Config Folder", None, "", cx, || {
+        act("Open config folder", None, "", cx, || {
             Box::new(OpenConfigFolder)
         }),
-        act("Reload Configuration", None, "", cx, || {
+        act("Reload configuration", None, "", cx, || {
             Box::new(ReloadConfig)
         }),
-        act("Export Theme for Editing", None, "", cx, || {
+        act("Export theme for editing", None, "", cx, || {
             Box::new(ExportTheme)
         }),
     ]
@@ -285,11 +285,11 @@ fn advanced_menu(cx: &App) -> Vec<Entry> {
 
 fn help_menu(cx: &App) -> Vec<Entry> {
     vec![
-        item("Keyboard Shortcuts", None, None, cx, |ws, w, cx| {
+        item("Keyboard shortcuts", None, None, cx, |ws, w, cx| {
             ws.settings_at("keys", w, cx)
         }),
-        act("Take the Tour", None, "", cx, || Box::new(StartTour)),
-        item("Report a Problem…", None, None, cx, |_, _, cx| {
+        act("Take the tour", None, "", cx, || Box::new(StartTour)),
+        item("Report a problem…", None, None, cx, |_, _, cx| {
             cx.open_url(ISSUES)
         }),
         Entry::Separator,

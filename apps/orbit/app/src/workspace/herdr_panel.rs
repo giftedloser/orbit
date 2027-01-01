@@ -133,7 +133,7 @@ impl Workspace {
             .appearance
             .clone();
         let margin = if a.pane_gap >= 0.5 {
-            a.pane_gap + 2.0
+            ui::chrome::Spacing::of(a.pane_gap).gap
         } else {
             8.0
         };

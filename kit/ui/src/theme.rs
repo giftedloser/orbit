@@ -124,7 +124,7 @@ impl Palette {
             accent_fg: hsla(t.accent_fg()),
             accent_soft: hsla(accent.with_alpha(0x24)),
             accent_line: hsla(accent.with_alpha(0x5c)),
-            accent_hover: hsla(accent.mix(Rgb::hex(0xffffff), 0.12)),
+            accent_hover: hsla(t.accent_hover()),
             ok: hsla(ui.ok),
             warn: hsla(ui.warn),
             err: hsla(ui.err),

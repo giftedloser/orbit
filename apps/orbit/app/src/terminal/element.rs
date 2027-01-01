@@ -42,6 +42,23 @@ impl GridLayout {
         let right_half = x.fract() >= 0.5;
         (row, col, right_half)
     }
+
+    /// Lines to scroll at a time with a selection held at `y`: 0 over the
+    /// text, positive above it (back in time), negative below.
+    pub fn lines_past(&self, y: Pixels) -> i32 {
+        let top = self.origin.y;
+        let bottom = top + self.line_h * self.lines as f32;
+        let step = |out: Pixels| 1 + ((out / self.line_h) as i32).clamp(0, 9);
+        if self.lines == 0 || self.line_h <= px(0.) {
+            0
+        } else if y < top {
+            step(top - y)
+        } else if y >= bottom {
+            -step(y - bottom)
+        } else {
+            0
+        }
+    }
 }
 
 pub struct TerminalElement {
@@ -415,7 +432,7 @@ impl TerminalElement {
                             row_y(last_row + 1) - row_y(first_row),
                         ),
                     ),
-                    p.accent.opacity(0.07),
+                    p.accent_soft,
                 ));
             }
             if let (true, Some(c)) = (show_bars, color) {
@@ -1243,6 +1260,16 @@ impl gpui::Element for TerminalElement {
             ElementInputHandler::new(bounds, self.view.clone()),
             cx,
         );
+
+        // Drags carry on outside the pane, where its own handlers go quiet.
+        self.view
+            .update(cx, |v, _| v.painted = std::time::Instant::now());
+        let view = self.view.downgrade();
+        window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, _, cx| {
+            if phase == gpui::DispatchPhase::Capture {
+                let _ = view.update(cx, |v, cx| v.drag_move(ev, cx));
+            }
+        });
 
         let line_h = frame.layout.line_h;
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {

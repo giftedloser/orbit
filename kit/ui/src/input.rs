@@ -26,6 +26,8 @@ pub struct TextInput {
     lines: Vec<(usize, ShapedLine)>, // (byte offset of line start, shaped)
     bounds: Option<Bounds<Pixels>>,
     line_h: Pixels,
+    /// How far the text is moved left to keep the cursor in a full field.
+    scroll_x: Pixels,
     selecting: bool,
     pub secret: bool,
     pub multiline: bool,
@@ -55,6 +57,7 @@ impl TextInput {
             lines: vec![],
             bounds: None,
             line_h: px(18.),
+            scroll_x: px(0.),
             selecting: false,
             secret: false,
             multiline: false,
@@ -234,6 +237,18 @@ impl TextInput {
     fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
         self.select_to(self.next_boundary(self.cursor()), cx)
     }
+    fn select_word_left(&mut self, _: &SelectWordLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.prev_word(self.cursor()), cx)
+    }
+    fn select_word_right(&mut self, _: &SelectWordRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.next_word(self.cursor()), cx)
+    }
+    fn select_home(&mut self, _: &SelectHome, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.line_start(self.cursor()), cx)
+    }
+    fn select_end(&mut self, _: &SelectEnd, _: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(self.line_end(self.cursor()), cx)
+    }
     fn home(&mut self, _: &Home, _: &mut Window, cx: &mut Context<Self>) {
         self.move_to(self.line_start(self.cursor()), cx)
     }
@@ -300,10 +315,14 @@ impl TextInput {
     }
     fn paste(&mut self, _: &Paste, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            let text = text.replace("\r\n", "\n");
             let t = if self.multiline {
                 text
             } else {
-                text.replace(['\n', '\r'], " ")
+                // A copied line often brings its line break: not part of a
+                // name, an address or a password.
+                text.trim_end_matches(['\n', '\r'])
+                    .replace(['\n', '\r'], " ")
             };
             self.replace_text_in_range(None, &t, w, cx);
         }
@@ -313,6 +332,13 @@ impl TextInput {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.content[self.selected.clone()].to_string(),
             ));
+        }
+    }
+
+    fn cut(&mut self, _: &Cut, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.selected.is_empty() && !self.secret {
+            self.copy(&Copy, w, cx);
+            self.replace_text_in_range(None, "", w, cx);
         }
     }
 
@@ -347,7 +373,10 @@ impl TextInput {
         self.selecting = true;
         let i = self.index_for_point(ev.position);
         if ev.click_count >= 2 {
+            // The word stays picked if the pointer shifts before it's let go.
+            self.selecting = false;
             self.selected = self.prev_word(i)..self.next_word(i);
+            self.reversed = false;
             cx.notify();
             return;
         }
@@ -360,9 +389,15 @@ impl TextInput {
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
         self.selecting = false;
     }
-    fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.selecting {
+    /// The pointer moved, over the field or, mid-drag, anywhere else.
+    fn drag_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if !self.selecting {
+            return;
+        }
+        if ev.pressed_button == Some(MouseButton::Left) {
             self.select_to(self.index_for_point(ev.position), cx)
+        } else {
+            self.selecting = false;
         }
     }
 
@@ -495,7 +530,7 @@ impl EntityInputHandler for TextInput {
         let range = self.range_from_utf16(&r);
         let x0 = line.x_for_index(range.start.saturating_sub(*start));
         Some(Bounds::new(
-            point(bounds.left() + x0, bounds.top()),
+            point(bounds.left() + x0 - self.scroll_x, bounds.top()),
             size(px(2.), self.line_h),
         ))
     }
@@ -518,6 +553,7 @@ struct InputFrame {
     cursor: Option<Bounds<Pixels>>,
     selections: Vec<Bounds<Pixels>>,
     line_h: Pixels,
+    scroll_x: Pixels,
 }
 
 impl IntoElement for InputElement {
@@ -576,6 +612,7 @@ impl gpui::Element for InputElement {
         let mut cursor_b = None;
         let mut selections = Vec::new();
         let cursor_off = input.cursor();
+        let (mut caret_x, mut widest) = (px(0.), px(0.));
         let source: Vec<(usize, String)> = if empty {
             vec![(0, String::new())]
         } else {
@@ -653,6 +690,10 @@ impl gpui::Element for InputElement {
             };
             let ls = *start;
             let le = start + text.len();
+            widest = widest.max(shaped.width);
+            if !empty && cursor_off >= ls && cursor_off <= le {
+                caret_x = map(cursor_off);
+            }
             if !empty && cursor_off >= ls && cursor_off <= le && input.selected.is_empty() {
                 cursor_b = Some(Bounds::new(
                     point(bounds.left() + map(cursor_off), y + px(2.)),
@@ -683,11 +724,28 @@ impl gpui::Element for InputElement {
             }
             lines.push((*start, shaped));
         }
+        // Text wider than the field follows the cursor; left alone, the
+        // field shows its start again.
+        let room = (bounds.size.width - px(2.)).max(px(0.));
+        let scroll_x = if empty || widest <= room || !input.focus_handle.is_focused(window) {
+            px(0.)
+        } else {
+            input
+                .scroll_x
+                .min(caret_x)
+                .max(caret_x - room)
+                .min(widest - room)
+                .max(px(0.))
+        };
+        for b in cursor_b.iter_mut().chain(selections.iter_mut()) {
+            b.origin.x -= scroll_x;
+        }
         InputFrame {
             lines,
             cursor: cursor_b,
             selections,
             line_h,
+            scroll_x,
         }
     }
 
@@ -708,30 +766,49 @@ impl gpui::Element for InputElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
+        // A drag carries on outside the field, where its own handlers go quiet.
+        let input = self.input.downgrade();
+        window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+            if phase == gpui::DispatchPhase::Capture {
+                let _ = input.update(cx, |i, cx| i.drag_move(ev, cx));
+            }
+        });
         let mut sel = p.accent;
         sel.a = 0.28;
-        for b in frame.selections.drain(..) {
-            window.paint_quad(fill(b, sel));
-        }
-        for (row, (_, line)) in frame.lines.iter().enumerate() {
-            let _ = line.paint(
-                point(bounds.left(), bounds.top() + frame.line_h * row as f32),
-                frame.line_h,
-                window,
-                cx,
-            );
-        }
-        if focus.is_focused(window) {
-            if let Some(c) = frame.cursor {
-                window.paint_quad(fill(c, p.accent));
+        let origin = point(bounds.left() - frame.scroll_x, bounds.top());
+        let mask = gpui::ContentMask {
+            bounds: bounds.extend(gpui::Edges {
+                top: px(2.),
+                right: px(1.),
+                bottom: px(2.),
+                left: px(1.),
+            }),
+        };
+        window.with_content_mask(Some(mask), |window| {
+            for b in frame.selections.drain(..) {
+                window.paint_quad(fill(b, sel));
             }
-        }
+            for (row, (_, line)) in frame.lines.iter().enumerate() {
+                let _ = line.paint(
+                    point(origin.x, origin.y + frame.line_h * row as f32),
+                    frame.line_h,
+                    window,
+                    cx,
+                );
+            }
+            if focus.is_focused(window) {
+                if let Some(c) = frame.cursor {
+                    window.paint_quad(fill(c, p.accent));
+                }
+            }
+        });
         let lines = std::mem::take(&mut frame.lines);
-        let line_h = frame.line_h;
+        let (line_h, scroll_x) = (frame.line_h, frame.scroll_x);
         self.input.update(cx, |i, _| {
             i.lines = lines;
-            i.bounds = Some(bounds);
+            i.bounds = Some(Bounds::new(origin, bounds.size));
             i.line_h = line_h;
+            i.scroll_x = scroll_x;
         });
     }
 }
@@ -798,6 +875,10 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::word_right))
             .on_action(cx.listener(Self::select_left))
             .on_action(cx.listener(Self::select_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_all))
@@ -807,10 +888,10 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .on_mouse_move(cx.listener(Self::mouse_move))
             .child(InputElement { input: cx.entity() })
     }
 }

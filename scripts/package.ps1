@@ -39,6 +39,8 @@ function New-Notices([string]$App) {
     cargo about generate --locked --fail -m "apps\$App\app\Cargo.toml" --target x86_64-pc-windows-msvc -o $file about.hbs
     if ($LASTEXITCODE) { throw "$App third-party notices were not generated" }
     $rule = "=" * 80
+    $attribution = Join-Path $repo "apps/$App/packaging/attribution.txt"
+    if (Test-Path -LiteralPath $attribution) { Add-Content -LiteralPath $file -Value ("", $rule, (Get-Content -Raw $attribution)) }
     foreach ($extra in @(
             @("Geist, Geist Mono and Geist Serif fonts (SIL Open Font License 1.1)", "kit\assets\fonts\OFL.txt"),
             @("Phosphor Icons (MIT)", "kit\assets\icons\LICENSE-phosphor"))) {

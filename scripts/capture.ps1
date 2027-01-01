@@ -42,7 +42,8 @@ function Save-AppWindow([System.Diagnostics.Process]$Process, [string]$Out) {
     [FamilyShot]::GetWindowRect($hwnd, [ref]$w) | Out-Null
     # 9 = DWMWA_EXTENDED_FRAME_BOUNDS: the part you can see.
     if ([FamilyShot]::DwmGetWindowAttribute($hwnd, 9, [ref]$f, 16) -ne 0) { $f = $w }
-    $bmp = New-Object System.Drawing.Bitmap ($w.R - $w.L), ($w.B - $w.T)
+    # No alpha: with it, GDI+ leaves pixels of one dark colour see-through.
+    $bmp = New-Object System.Drawing.Bitmap ($w.R - $w.L), ($w.B - $w.T), ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $dc = $g.GetHdc()
     # 2 = PW_RENDERFULLCONTENT: what the GPU drew, not an empty frame.

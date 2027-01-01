@@ -25,3 +25,10 @@ ignore-build-dependencies = true
 
 # Univrs's own crates (publish = false) aren't third-party.
 private = { ignore = true }
+
+# Optional PDF dependencies. Keep these exceptions local to their crates.
+[jpeg-encoder]
+accepted = ["IJG"]
+
+[webpki-roots]
+accepted = ["CDLA-Permissive-2.0"]

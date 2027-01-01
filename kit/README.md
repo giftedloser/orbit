@@ -1,6 +1,6 @@
 # Univrs kit
 
-The code and assets Orbit, Moon and Reach share. Everything here is built into each
+The code and assets the Univrs apps share. Everything here is built into each
 app; nothing is shared while the apps run.
 
 | Folder | Crate | Holds |

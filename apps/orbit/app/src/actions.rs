@@ -455,6 +455,35 @@ pub fn defaults() -> Vec<Binding> {
         ),
         b!("input_copy", Copy, "cmd-c", "ctrl-c", "TextInput"),
         b!("input_paste", Paste, "cmd-v", "ctrl-v", "TextInput"),
+        b!("input_cut", Cut, "cmd-x", "ctrl-x", "TextInput"),
+        b!(
+            "input_select_word_left",
+            SelectWordLeft,
+            "alt-shift-left",
+            "ctrl-shift-left",
+            "TextInput"
+        ),
+        b!(
+            "input_select_word_right",
+            SelectWordRight,
+            "alt-shift-right",
+            "ctrl-shift-right",
+            "TextInput"
+        ),
+        b!(
+            "input_select_home",
+            SelectHome,
+            "cmd-shift-left",
+            "shift-home",
+            "TextInput"
+        ),
+        b!(
+            "input_select_end",
+            SelectEnd,
+            "cmd-shift-right",
+            "shift-end",
+            "TextInput"
+        ),
         b!(
             "input_newline",
             InsertNewline,

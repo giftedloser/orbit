@@ -143,7 +143,7 @@ impl Workspace {
                             ));
                         }
                         e.push(item(
-                            "Copy Full Path",
+                            "Copy full path",
                             Some(Icon::Copy),
                             None,
                             cx,
@@ -197,7 +197,7 @@ impl Workspace {
                         },
                     ));
                     e.push(item(
-                        "Show Commit",
+                        "Show commit",
                         Some(Icon::Terminal),
                         None,
                         cx,
@@ -225,13 +225,13 @@ impl Workspace {
             let open = url.clone();
             let label = match crate::terminal::hints::link_action(&url) {
                 crate::terminal::hints::LinkAction::Reveal(_) => REVEAL,
-                _ => "Open Link",
+                _ => "Open link",
             };
             e.push(item(label, Some(Icon::Plug), None, cx, move |_, _, cx| {
                 open_link(&open, cx)
             }));
             e.push(item(
-                "Copy Link",
+                "Copy link",
                 Some(Icon::Copy),
                 None,
                 cx,
@@ -244,7 +244,7 @@ impl Workspace {
             let (p1, p2, p3, p4) = (pane.clone(), pane.clone(), pane.clone(), pane.clone());
             let prompt = b.prompt;
             e.push(item(
-                "Copy Output of This Command",
+                "Copy output of this command",
                 Some(Icon::Copy),
                 None,
                 cx,
@@ -255,7 +255,7 @@ impl Workspace {
                 },
             ));
             e.push(item(
-                "Copy Command",
+                "Copy command",
                 Some(Icon::Terminal),
                 None,
                 cx,
@@ -278,7 +278,7 @@ impl Workspace {
             ));
             let pi = pane.clone();
             e.push(item(
-                "Copy as Image",
+                "Copy as image",
                 Some(Icon::Copy),
                 Some("copy_command_image"),
                 cx,
@@ -289,9 +289,9 @@ impl Workspace {
                 let folded = pane.read(cx).block_folded(b.input, cx);
                 e.push(item(
                     if folded {
-                        "Expand Output"
+                        "Expand output"
                     } else {
-                        "Collapse Output"
+                        "Collapse output"
                     },
                     Some(if folded {
                         Icon::ChevronRight
@@ -303,7 +303,7 @@ impl Workspace {
                     move |_, _, cx| pf.update(cx, |v, cx| v.toggle_fold(Some(prompt), cx)),
                 ));
                 e.push(item(
-                    "Run Again",
+                    "Run again",
                     Some(Icon::Refresh),
                     None,
                     cx,
@@ -325,7 +325,7 @@ impl Workspace {
         );
         e.push(item("Paste", None, Some("paste"), cx, dispatch(Paste)));
         e.push(item(
-            "Select All",
+            "Select all",
             None,
             Some("select_all"),
             cx,
@@ -343,7 +343,7 @@ impl Workspace {
             ));
         }
         e.push(item(
-            "Pick from Screen…",
+            "Pick from screen…",
             Some(Icon::Keyboard),
             Some("show_hints"),
             cx,
@@ -351,14 +351,14 @@ impl Workspace {
         ));
         e.push(Entry::Separator);
         e.push(item(
-            "Split Right",
+            "Split right",
             Some(Icon::SplitRight),
             Some("split_right"),
             cx,
             |ws, w, cx| ws.split(Axis::Horizontal, w, cx),
         ));
         e.push(item(
-            "Split Down",
+            "Split down",
             Some(Icon::SplitDown),
             Some("split_down"),
             cx,
@@ -366,7 +366,7 @@ impl Workspace {
         ));
         if multi {
             e.push(item(
-                if zoomed { "Unzoom Pane" } else { "Zoom Pane" },
+                if zoomed { "Unzoom pane" } else { "Zoom pane" },
                 Some(Icon::Zoom),
                 Some("toggle_zoom_pane"),
                 cx,
@@ -382,7 +382,7 @@ impl Workspace {
             dispatch(Find),
         ));
         e.push(item(
-            "Clear Scrollback",
+            "Clear scrollback",
             Some(Icon::Trash),
             Some("clear_scrollback"),
             cx,
@@ -391,7 +391,7 @@ impl Workspace {
         e.push(Entry::Separator);
         let pid = pane.entity_id();
         e.push(item(
-            "Close Pane",
+            "Close pane",
             Some(Icon::Close),
             Some("close_pane"),
             cx,
@@ -419,7 +419,7 @@ impl Workspace {
         let dup_cwd = cwd.clone();
         let e = vec![
             item(
-                "New Tab",
+                "New tab",
                 Some(Icon::Plus),
                 Some("new_tab"),
                 cx,
@@ -429,7 +429,7 @@ impl Workspace {
                 },
             ),
             item(
-                "Duplicate Tab",
+                "Duplicate tab",
                 Some(Icon::Copy),
                 None,
                 cx,
@@ -442,7 +442,7 @@ impl Workspace {
                 },
             ),
             item(
-                "Rename Tab…",
+                "Rename tab…",
                 Some(Icon::Edit),
                 Some("rename_tab"),
                 cx,
@@ -458,7 +458,7 @@ impl Workspace {
                 },
             ),
             Entry::Separator,
-            item("Copy Path", Some(Icon::Copy), None, cx, {
+            item("Copy path", Some(Icon::Copy), None, cx, {
                 let d = cwd.clone();
                 move |ws, _, cx| {
                     if let Some(d) = &d {
@@ -480,7 +480,7 @@ impl Workspace {
             .enabled(cwd.is_some()),
             Entry::Separator,
             item(
-                "Close Tab",
+                "Close tab",
                 Some(Icon::Close),
                 Some("close_tab"),
                 cx,
@@ -491,14 +491,14 @@ impl Workspace {
                 },
             ),
             item(
-                "Close Tabs to the Right",
+                "Close tabs to the right",
                 None,
                 None,
                 cx,
                 move |ws, w, cx| ws.close_tabs_right_of(tab_id, w, cx),
             )
             .enabled(right),
-            item("Close Other Tabs", None, None, cx, move |ws, w, cx| {
+            item("Close other tabs", None, None, cx, move |ws, w, cx| {
                 ws.close_other_tabs(tab_id, w, cx)
             })
             .enabled(many),
@@ -640,7 +640,7 @@ impl Workspace {
                 ws.close_library(w, cx);
                 ws.open_host(open.clone(), w, cx)
             }),
-            item("Connect in Split", Some(Icon::SplitRight), None, cx, {
+            item("Connect in split", Some(Icon::SplitRight), None, cx, {
                 let h = host.clone();
                 move |ws, w, cx| {
                     ws.close_library(w, cx);
@@ -649,7 +649,7 @@ impl Workspace {
             }),
             item(
                 if from_ssh {
-                    "Copy to Saved Hosts…"
+                    "Copy to saved hosts…"
                 } else {
                     "Edit…"
                 },
@@ -672,7 +672,7 @@ impl Workspace {
         ];
         let address = host.subtitle();
         e.push(item(
-            "Copy Address",
+            "Copy address",
             Some(Icon::Copy),
             None,
             cx,

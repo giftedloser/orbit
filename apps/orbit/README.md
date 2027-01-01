@@ -284,8 +284,9 @@ the prompt for review instead. When broadcast is on, a script runs in every pane
 ## Themes
 
 Each theme has its own scene, painted in its colours and printed as ordered dither
-behind the text: an orbit for Orbit, ink-wash mountains for Paper, a night sky for
-Midnight, embers, ice, radio rings and more.
+behind the text: a ringed planet for Orbit, an engraved orrery for Paper, star
+trails over an observatory for Midnight, a solar flare for Ember, an icy moon's
+plumes for Glacier, a pulsar for Signal and more.
 
 <table>
   <tr>

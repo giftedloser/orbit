@@ -3,7 +3,9 @@
 //! override any of them by name in `settings.toml`, and the same table
 //! answers "what's the shortcut for this?" for menus and tooltips.
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate};
+use gpui::{
+    Action, App, Context, KeyBinding, KeyBindingContextPredicate, Keystroke, Subscription, Window,
+};
 use std::{collections::BTreeMap, rc::Rc};
 
 /// (name used in settings, action, mac default, windows/linux default, context)
@@ -43,6 +45,28 @@ pub fn bind(cx: &mut App, defaults: &[Binding], overrides: &BTreeMap<String, Str
         }
     }
     cx.bind_keys(bindings);
+}
+
+/// Hear every key pressed in this window before its shortcuts do, so that a
+/// settings page can record keys that already run something. `f` says
+/// whether it used the key; a used key goes no further. It lasts as long as
+/// the subscription.
+pub fn intercept<V: 'static>(
+    window: &Window,
+    cx: &mut Context<V>,
+    f: impl Fn(&mut V, &Keystroke, &mut Window, &mut Context<V>) -> bool + 'static,
+) -> Subscription {
+    let view = cx.entity().downgrade();
+    let home = window.window_handle();
+    cx.intercept_keystrokes(move |ev, window, cx| {
+        if window.window_handle() != home {
+            return;
+        }
+        let used = view.update(cx, |v, cx| f(v, &ev.keystroke, window, cx));
+        if used.unwrap_or(false) {
+            cx.stop_propagation();
+        }
+    })
 }
 
 /// Human label for a keystroke string ("cmd-shift-p" → "⌘⇧P").

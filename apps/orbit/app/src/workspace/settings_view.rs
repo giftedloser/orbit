@@ -5,14 +5,14 @@ use crate::{
     actions::{self, *},
     state::{hsla, AppState},
     ui::{
-        self, icon,
+        self,
         input::{InputEvent, TextInput},
         ButtonKind, Icon,
     },
 };
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, SharedString, WeakEntity, Window,
+    Keystroke, SharedString, Subscription, WeakEntity, Window,
 };
 use univrs_core::{
     settings::{CursorShape, Settings},
@@ -52,6 +52,7 @@ pub struct SettingsView {
     /// Result of the last theme import, shown under the heading.
     import_note: Option<String>,
     mono_fonts: Vec<String>,
+    _keys: Subscription,
 }
 
 impl EventEmitter<OverlayClosed> for SettingsView {}
@@ -61,18 +62,6 @@ impl Focusable for SettingsView {
         self.focus_handle.clone()
     }
 }
-
-const ACCENTS: &[(u32, &str)] = &[
-    (0xe7975f, "Copper"),
-    (0xff7a45, "Ember"),
-    (0xf2c94c, "Gold"),
-    (0xb5d36a, "Lime"),
-    (0x5eead4, "Mint"),
-    (0x7cc4ff, "Sky"),
-    (0xa78bfa, "Violet"),
-    (0xf472b6, "Rose"),
-    (0xf2f2f2, "Chalk"),
-];
 
 impl SettingsView {
     pub fn new(
@@ -189,6 +178,7 @@ impl SettingsView {
             recording: None,
             import_note: None,
             mono_fonts,
+            _keys: univrs_ui::keys::intercept(window, cx, Self::record_key),
         }
     }
 
@@ -212,21 +202,23 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(name) = self.recording else { return };
-        let ks = &ev.keystroke;
+    /// The keys for the shortcut being recorded, before they can run what
+    /// they are bound to now. False when nothing is being recorded.
+    fn record_key(&mut self, ks: &Keystroke, _: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(name) = self.recording else {
+            return false;
+        };
         if ks.key == "escape" && !ks.modifiers.modified() {
             self.recording = None;
             cx.notify();
-            cx.stop_propagation();
-            return;
+            return true;
         }
         // Ignore lone modifier presses.
         if matches!(
             ks.key.as_str(),
             "shift" | "control" | "alt" | "platform" | "function" | ""
         ) {
-            return;
+            return true;
         }
         let mut parts = Vec::new();
         if ks.modifiers.control {
@@ -250,9 +242,8 @@ impl SettingsView {
         if name == DROPDOWN_KEY {
             Self::set(cx, |s| s.dropdown.hotkey = binding);
             self.recording = None;
-            cx.stop_propagation();
             cx.notify();
-            return;
+            return true;
         }
         Self::set(cx, |s| {
             s.keybindings.insert(name.to_string(), binding);
@@ -260,8 +251,8 @@ impl SettingsView {
         let kb = cx.global::<AppState>().settings.keybindings.clone();
         actions::bind_keys(cx, &kb);
         self.recording = None;
-        cx.stop_propagation();
         cx.notify();
+        true
     }
 
     fn stepper(
@@ -310,8 +301,8 @@ impl SettingsView {
         cx: &mut Context<Self>,
         f: impl Fn(&mut Settings) + 'static,
     ) -> impl IntoElement {
-        let sw = ui::switch(id, on, cx).on_click(move |_, _, cx| Self::set(cx, |s| f(s)));
-        Self::row(label, hint, sw, cx)
+        ui::form::toggle_row(id, label, hint, on, cx)
+            .on_click(move |_, _, cx| Self::set(cx, |s| f(s)))
     }
 
     fn section_title(title: &str, cx: &App) -> impl IntoElement {
@@ -320,56 +311,55 @@ impl SettingsView {
 
     fn theme_card(t: &univrs_core::theme::Theme, active: bool, cx: &App) -> impl IntoElement {
         let name = t.name.clone();
-        let c = |r: Rgb| hsla(r);
-        let sample = div()
-            .h(px(52.))
-            .px(px(8.))
-            .py(px(7.))
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .bg(c(t.terminal.background))
-            .font_family(ui::mono_font(cx))
-            .text_size(px(10.))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(5.))
-                    .child(div().text_color(c(t.terminal.normal[2])).child("~/src"))
-                    .child(div().text_color(c(t.ui.accent)).child("❯"))
-                    .child(div().text_color(c(t.terminal.foreground)).child("ls")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(6.))
-                    .child(div().text_color(c(t.terminal.normal[4])).child("app"))
-                    .child(div().text_color(c(t.terminal.normal[5])).child("main.rs"))
-                    .child(div().text_color(c(t.terminal.normal[1])).child("err")),
-            )
-            .child(
-                div().flex().gap(px(2.)).children(
-                    t.terminal
-                        .normal
-                        .iter()
-                        .map(|col| div().w(px(12.)).h(px(4.)).rounded(px(1.)).bg(c(*col))),
-                ),
-            );
-        ui::form::theme_card(
-            name.clone(),
-            active,
-            sample,
-            ui::form::CardColors {
-                accent: c(t.ui.accent),
-                panel: c(t.ui.panel),
-                fg: c(t.ui.fg),
-            },
+        ui::form::brand_card(t, active, Icon::Mark, "Orbit", cx).on_click(move |_, _, cx| {
+            let n = name.clone();
+            Self::set(cx, |s| {
+                s.appearance.theme = n;
+                s.appearance.follow_system = false;
+            })
+        })
+    }
+
+    /// Follow Windows' "Light theme" or "Dark theme": the arrows step
+    /// through the themes of that kind.
+    fn paired_theme(light: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let state = cx.global::<AppState>();
+        let a = &state.settings.appearance;
+        let current = if light { &a.light_theme } else { &a.dark_theme }.clone();
+        let names: Vec<String> = state
+            .themes
+            .themes
+            .iter()
+            .filter(|t| t.light == light)
+            .map(|t| t.name.clone())
+            .collect();
+        let step = move |s: &mut Settings, by: isize| {
+            if names.is_empty() {
+                return;
+            }
+            let a = &mut s.appearance;
+            let slot = if light {
+                &mut a.light_theme
+            } else {
+                &mut a.dark_theme
+            };
+            let at = names.iter().position(|n| n == slot).unwrap_or(0) as isize;
+            *slot = names[(at + by).rem_euclid(names.len() as isize) as usize].clone();
+        };
+        let back = step.clone();
+        Self::row(
+            if light { "Light theme" } else { "Dark theme" },
+            None,
+            Self::stepper_with(
+                if light { "light-theme" } else { "dark-theme" },
+                current,
+                ("‹", "›"),
+                cx,
+                move |s| back(s, -1),
+                move |s| step(s, 1),
+            ),
             cx,
         )
-        .on_click(move |_, _, cx| {
-            let n = name.clone();
-            Self::set(cx, |s| s.appearance.theme = n)
-        })
     }
 
     /// Copy picked theme files (Orbit, Ghostty, Alacritty, iTerm2) into
@@ -426,6 +416,7 @@ impl SettingsView {
         let a = &s.appearance;
         let themes = state.themes.themes.clone();
         let current_theme = state.theme.name.clone();
+        let theme = state.theme.clone();
 
         // Shared originals, community favourites, and your own.
         let originals =
@@ -438,39 +429,14 @@ impl SettingsView {
                      hint: Option<&str>,
                      list: Vec<&univrs_core::theme::Theme>,
                      cx: &mut Context<Self>| {
-            let mut grid = div().flex().flex_wrap().gap(px(8.)).pt(px(6.));
-            for t in list {
-                grid = grid.child(Self::theme_card(
-                    t,
-                    t.name.eq_ignore_ascii_case(&current_theme),
-                    cx,
-                ));
-            }
-            div()
-                .pt(px(10.))
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(8.))
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(p.fg_muted)
-                                .child(label.to_string()),
-                        )
-                        .when_some(hint, |d, h| {
-                            d.child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(p.fg_faint)
-                                    .child(h.to_string()),
-                            )
-                        }),
-                )
-                .child(grid)
+            let cards = list
+                .into_iter()
+                .map(|t| {
+                    Self::theme_card(t, t.name.eq_ignore_ascii_case(&current_theme), cx)
+                        .into_any_element()
+                })
+                .collect();
+            ui::form::shelf_with_hint(label, hint, cards, cx)
         };
         let mine: Vec<&univrs_core::theme::Theme> = themes
             .iter()
@@ -493,95 +459,49 @@ impl SettingsView {
                 d.child(shelf("Yours", None, mine.clone(), cx))
             });
 
-        let mut accents = div().flex().items_center().gap(px(6.));
-        accents = accents.child(
-            div()
-                .id("accent-default")
-                .px(px(8.))
-                .h(px(22.))
-                .flex()
-                .items_center()
-                .rounded(px(11.))
-                .border_1()
-                .border_color(if a.accent.is_none() { p.accent } else { p.line })
-                .text_size(px(11.))
-                .text_color(p.fg_muted)
-                .cursor_pointer()
-                .child("Theme")
-                .on_click(|_, _, cx| Self::set(cx, |s| s.appearance.accent = None)),
+        let swatches: Vec<(u32, &'static str)> = univrs_core::theme::accent_swatches().collect();
+        let current_accent = a
+            .accent
+            .map(|c| u32::from(c.r) << 16 | u32::from(c.g) << 8 | u32::from(c.b));
+        let accent = ui::form::accent_row(
+            "Overrides the theme's accent: focus, selection, cursor, primary buttons.",
+            current_accent,
+            &swatches,
+            move |h| hsla(theme.accent_ink(Rgb::hex(h))),
+            |c, _, cx| Self::set(cx, |s| s.appearance.accent = c.map(Rgb::hex)),
+            cx,
         );
-        for (hex, label) in ACCENTS {
-            let rgb = Rgb::hex(*hex);
-            let active = a.accent == Some(rgb);
-            accents = accents.child(
-                div()
-                    .id(SharedString::from(format!("accent-{label}")))
-                    .size(px(22.))
-                    .rounded(px(11.))
-                    .border_2()
-                    .border_color(if active {
-                        p.fg
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .p(px(2.))
-                    .cursor_pointer()
-                    .child(div().size_full().rounded(px(9.)).bg(hsla(rgb)))
-                    .on_click(move |_, _, cx| Self::set(cx, |s| s.appearance.accent = Some(rgb))),
-            );
-        }
+        let this = cx.entity().downgrade();
+        let heading = ui::form::theme_heading(
+            move |_, cx| {
+                let _ = this.update(cx, |this, cx| this.import_themes(cx));
+            },
+            univrs_core::paths::themes_dir(),
+            cx,
+        );
 
         div()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .items_end()
-                    .justify_between()
-                    .child(Self::section_title("Theme", cx))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .pb(px(4.))
-                            .child(
-                                ui::button("import-theme", "Import…", ui::ButtonKind::Normal, cx)
-                                    .on_click(cx.listener(|this, _, _, cx| this.import_themes(cx))),
-                            )
-                            .child(
-                                ui::button("themes-folder", "Folder", ui::ButtonKind::Ghost, cx).on_click(|_, _, cx| {
-                                    let dir = univrs_core::paths::themes_dir();
-                                    let _ = std::fs::create_dir_all(&dir);
-                                    cx.open_with_system(&dir);
-                                }),
-                            ),
-                    ),
-            )
+            .child(heading)
             .when_some(self.import_note.clone(), |d, note| {
                 d.child(div().text_size(px(11.)).text_color(p.fg_faint).child(note))
             })
+            .child(Self::toggle(
+                "follow-system",
+                "Follow Windows",
+                Some("Use the Windows light or dark theme. Picking a theme turns this off."),
+                a.follow_system,
+                cx,
+                |s| s.appearance.follow_system = !s.appearance.follow_system,
+            ))
+            .when(a.follow_system, |d| {
+                d.child(Self::paired_theme(true, cx))
+                    .child(Self::paired_theme(false, cx))
+            })
+            .child(accent)
             .child(self.backdrop_rows(cx))
             .child(grid)
-            .child(
-                div()
-                    .pt(px(16.))
-                    .pb(px(12.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(div().text_size(px(12.5)).text_color(p.fg).child("Accent"))
-                            .child(div().text_size(px(11.)).text_color(p.fg_dim).child("Overrides the theme's accent: focus, selection, cursor, primary buttons.")),
-                    )
-                    .child(accents.flex_wrap()),
-            )
             .into_any_element()
     }
     /// The backdrop: on or off, which scene, and how strongly it shows.
@@ -603,25 +523,9 @@ impl SettingsView {
             },
         ));
         if on {
-            use crate::ui::backdrop::Scene;
-            // "theme", then every scene, Moon's last (it isn't in
-            // `Scene::ALL`, which also picks imported themes' scenes);
-            // the arrows step through them.
-            fn step(current: &str, by: isize) -> String {
-                let all: Vec<&str> = std::iter::once("theme")
-                    .chain(Scene::ALL.iter().map(|sc| sc.name()))
-                    .chain(std::iter::once(Scene::Moon.name()))
-                    .collect();
-                let at = all.iter().position(|n| *n == current).unwrap_or(0) as isize;
-                all[(at + by).rem_euclid(all.len() as isize) as usize].to_string()
-            }
-            let (label, hint) = match Scene::from_name(&a.backdrop) {
-                Some(sc) => (sc.label(), None),
-                None => {
-                    let theme = &cx.global::<AppState>().theme.name;
-                    ("Theme", Some(Scene::for_theme(theme).label()))
-                }
-            };
+            use crate::ui::backdrop;
+            let theme = cx.global::<AppState>().theme.name.clone();
+            let (label, hint) = backdrop::scene_label(&a.backdrop, &theme);
             rows = rows
                 .child(Self::row(
                     "Scene",
@@ -631,8 +535,10 @@ impl SettingsView {
                         label.to_string(),
                         ("‹", "›"),
                         cx,
-                        |s| s.appearance.backdrop = step(&s.appearance.backdrop, -1),
-                        |s| s.appearance.backdrop = step(&s.appearance.backdrop, 1),
+                        |s| {
+                            s.appearance.backdrop = backdrop::step_scene(&s.appearance.backdrop, -1)
+                        },
+                        |s| s.appearance.backdrop = backdrop::step_scene(&s.appearance.backdrop, 1),
                     ),
                     cx,
                 ))
@@ -645,15 +551,25 @@ impl SettingsView {
                         cx,
                         |s| {
                             s.appearance.backdrop_strength =
-                                ((s.appearance.backdrop_strength - 0.05) * 20.0).round() / 20.0
+                                backdrop::step_strength(s.appearance.backdrop_strength, -1)
                         },
                         |s| {
                             s.appearance.backdrop_strength =
-                                ((s.appearance.backdrop_strength + 0.05) * 20.0).round() / 20.0
+                                backdrop::step_strength(s.appearance.backdrop_strength, 1)
                         },
                     ),
                     cx,
-                ));
+                ))
+                .children(backdrop::moves(&a.backdrop, &theme).then(|| {
+                    Self::toggle(
+                        "backdrop-motion",
+                        "Motion",
+                        backdrop::motion_hint(&a.backdrop, &theme),
+                        a.backdrop_motion,
+                        cx,
+                        |s| s.appearance.backdrop_motion = !s.appearance.backdrop_motion,
+                    )
+                }));
         }
         rows.pb(px(6.)).into_any_element()
     }
@@ -770,15 +686,13 @@ impl SettingsView {
                 ),
                 cx,
             ))
-            .child(Self::row(
+            .child(Self::toggle(
+                "bold-bright",
                 "Bold text uses bright colours",
                 None,
-                ui::switch("bold-bright", a.bold_is_bright, cx).on_click(|_, _, cx| {
-                    Self::set(cx, |s| {
-                        s.appearance.bold_is_bright = !s.appearance.bold_is_bright
-                    })
-                }),
+                a.bold_is_bright,
                 cx,
+                |s| s.appearance.bold_is_bright = !s.appearance.bold_is_bright,
             ))
             .child(Self::section_title("Cursor", cx))
             .child(Self::row(
@@ -838,7 +752,7 @@ impl SettingsView {
                     format!("{:.1}", a.ui_font_size),
                     cx,
                     |s| s.appearance.ui_font_size = (s.appearance.ui_font_size - 0.5).max(10.0),
-                    |s| s.appearance.ui_font_size = (s.appearance.ui_font_size + 0.5).min(18.0),
+                    |s| s.appearance.ui_font_size = (s.appearance.ui_font_size + 0.5).min(16.0),
                 ),
                 cx,
             ))
@@ -1119,11 +1033,7 @@ impl SettingsView {
                 Some("0 for flush panes."),
                 Self::stepper(
                     "gap",
-                    if a.pane_gap < 0.5 {
-                        "flush".to_string()
-                    } else {
-                        format!("{:.0}px", a.pane_gap)
-                    },
+                    ui::chrome::Spacing::label(a.pane_gap),
                     cx,
                     |s| s.appearance.pane_gap = (s.appearance.pane_gap - 2.0).max(0.0),
                     |s| s.appearance.pane_gap = (s.appearance.pane_gap + 2.0).min(16.0),
@@ -1405,30 +1315,9 @@ impl SettingsView {
     }
 
     fn dropdown(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = ui::palette(cx);
         let d = cx.global::<AppState>().settings.dropdown.clone();
         let recording = self.recording == Some(DROPDOWN_KEY);
-        let key = div()
-            .id("dropdown-key")
-            .min_w(px(110.))
-            .h(px(24.))
-            .px(px(8.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.))
-            .border_1()
-            .border_color(if recording { p.accent } else { p.line })
-            .bg(if recording { p.accent_soft } else { p.bg })
-            .font_family(ui::mono_font(cx))
-            .text_size(px(11.5))
-            .text_color(if recording { p.accent } else { p.fg })
-            .cursor_pointer()
-            .child(if recording {
-                "Press keys…".to_string()
-            } else {
-                pretty_keys(&d.hotkey)
-            })
+        let key = ui::form::key_cell("dropdown-key", pretty_keys(&d.hotkey), recording, true, cx)
             .on_click(cx.listener(|this, _, w, cx| {
                 this.recording = Some(DROPDOWN_KEY);
                 w.focus(&this.focus_handle);
@@ -1902,38 +1791,18 @@ impl SettingsView {
                         )
                     })
                     .child(
-                        div()
-                            .id(SharedString::from(format!("key-{name}")))
-                            .min_w(px(110.))
-                            .h(px(24.))
-                            .px(px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(5.))
-                            .border_1()
-                            .border_color(if recording { p.accent } else { p.line })
-                            .bg(if recording { p.accent_soft } else { p.bg })
-                            .font_family(ui::mono_font(cx))
-                            .text_size(px(11.5))
-                            .text_color(if recording {
-                                p.accent
-                            } else if custom {
-                                p.fg
-                            } else {
-                                p.fg_muted
-                            })
-                            .cursor_pointer()
-                            .child(if recording {
-                                "Press keys…".to_string()
-                            } else {
-                                pretty_keys(&current)
-                            })
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.recording = Some(name);
-                                w.focus(&this.focus_handle);
-                                cx.notify();
-                            })),
+                        ui::form::key_cell(
+                            SharedString::from(format!("key-{name}")),
+                            pretty_keys(&current),
+                            recording,
+                            custom,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            this.recording = Some(name);
+                            w.focus(&this.focus_handle);
+                            cx.notify();
+                        })),
                     ),
             );
         }
@@ -1954,120 +1823,58 @@ impl SettingsView {
     }
 
     fn about(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = ui::palette(cx);
         let dir = univrs_core::paths::config_dir();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(14.))
-            .pt(px(22.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(icon(Icon::Mark, 28., p.accent))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .font_family(ui::display_font(cx))
-                                    .text_size(px(30.))
-                                    .text_color(p.fg)
-                                    .child("Orbit"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.))
-                                    .font_family(ui::mono_font(cx))
-                                    .text_color(p.fg_dim)
-                                    .child(format!(
-                                        "v{} {}",
-                                        env!("CARGO_PKG_VERSION"),
-                                        crate::STAGE
-                                    )),
-                            ),
-                    ),
+        let buttons = vec![
+            ui::button("open-config", "Open config folder", ButtonKind::Normal, cx)
+                .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConfigFolder), cx))
+                .into_any_element(),
+            ui::button(
+                "edit-settings",
+                "Edit settings.toml",
+                ButtonKind::Normal,
+                cx,
             )
-            .child(div().text_size(px(12.5)).text_color(p.fg_muted).child(
-                "A fast, local-first terminal. GPU-rendered, written in Rust. No telemetry.",
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(ui::eyebrow("Config", cx))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_family(ui::mono_font(cx))
-                            .text_color(p.fg)
-                            .child(crate::terminal::session::short_path(&dir)),
-                    ),
+            .on_click(|_, _, cx| cx.open_with_system(&univrs_core::paths::settings_file()))
+            .into_any_element(),
+            ui::button(
+                "export-theme",
+                "Export theme for editing",
+                ButtonKind::Normal,
+                cx,
             )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .child(
-                        ui::button("open-config", "Open config folder", ButtonKind::Normal, cx)
-                            .on_click(|_, w, cx| w.dispatch_action(Box::new(OpenConfigFolder), cx)),
-                    )
-                    .child(
-                        ui::button(
-                            "edit-settings",
-                            "Edit settings.toml",
-                            ButtonKind::Normal,
-                            cx,
-                        )
-                        .on_click(|_, _, cx| {
-                            cx.open_with_system(&univrs_core::paths::settings_file())
-                        }),
-                    )
-                    .child(
-                        ui::button(
-                            "export-theme",
-                            "Export theme for editing",
-                            ButtonKind::Normal,
-                            cx,
-                        )
-                        .on_click(|_, w, cx| w.dispatch_action(Box::new(ExportTheme), cx)),
-                    )
-                    .child(
-                        ui::button("copy-diag", "Copy diagnostics", ButtonKind::Normal, cx)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    Self::diagnostics(cx),
-                                ));
-                                this.import_note = Some("Diagnostics copied.".into());
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .when_some(
-                self.import_note
-                    .clone()
-                    .filter(|n| n.starts_with("Diagnostics")),
-                |d, n| {
-                    d.child(
-                        div()
-                            .pt(px(6.))
-                            .text_size(px(11.5))
-                            .text_color(ui::palette(cx).ok)
-                            .child(n),
-                    )
-                },
-            )
-            .child(
-                div().text_size(px(11.)).text_color(p.fg_faint).child(
-                    "Fonts: Geist, Geist Mono, Geist Serif by Vercel (SIL Open Font License).",
-                ),
-            )
-            .into_any_element()
+            .on_click(|_, w, cx| w.dispatch_action(Box::new(ExportTheme), cx))
+            .into_any_element(),
+            ui::button("copy-diag", "Copy diagnostics", ButtonKind::Normal, cx)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(Self::diagnostics(cx)));
+                    this.import_note = Some("Diagnostics copied.".into());
+                    cx.notify();
+                }))
+                .into_any_element(),
+        ];
+        ui::form::about(
+            Icon::Mark,
+            "Orbit",
+            format!("v{} {}", env!("CARGO_PKG_VERSION"), crate::STAGE),
+            "A fast, local-first terminal",
+            crate::terminal::session::short_path(&dir),
+            buttons,
+            cx,
+        )
+        .when_some(
+            self.import_note
+                .clone()
+                .filter(|n| n.starts_with("Diagnostics")),
+            |d, n| {
+                d.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(ui::palette(cx).ok)
+                        .child(n),
+                )
+            },
+        )
+        .into_any_element()
     }
 }
 
@@ -2081,11 +1888,7 @@ impl Render for SettingsView {
         let card_w = (width - 48.0).clamp(420.0, 860.0).min(width - 16.0);
         let card_h = (height - 72.0).clamp(300.0, 620.0).min(height - 16.0);
         let compact = card_w < 500.0;
-        let nav_w = if compact {
-            116.0
-        } else {
-            (card_w * 0.38).min(190.0)
-        };
+        let nav_w = if compact { 116.0 } else { 156.0 };
         let p = ui::palette(cx);
         let content = match self.section {
             Section::Themes => self.themes(cx),
@@ -2116,7 +1919,6 @@ impl Render for SettingsView {
             .h(px(card_h))
             .track_focus(&self.focus_handle)
             .key_context("Overlay Settings")
-            .on_key_down(cx.listener(Self::key_down))
             .on_action(cx.listener(|this, _: &Dismiss, _, cx| {
                 if this.recording.take().is_none() {
                     cx.emit(OverlayClosed);
@@ -2129,7 +1931,8 @@ impl Render for SettingsView {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(px(20.))
+                    .pl(px(16.))
+                    .pr(px(8.))
                     .py(px(6.))
                     .border_b_1()
                     .border_color(p.line)
@@ -2174,14 +1977,6 @@ impl Render for SettingsView {
                                 cx,
                             ))
                             .child(nav_item(
-                                "nav-text",
-                                "Text",
-                                Icon::Keyboard,
-                                Section::Text,
-                                current,
-                                cx,
-                            ))
-                            .child(nav_item(
                                 "nav-layout",
                                 "Layout",
                                 Icon::Sidebar,
@@ -2222,6 +2017,14 @@ impl Render for SettingsView {
                                 cx,
                             ))
                             .child(nav_item(
+                                "nav-text",
+                                "Text",
+                                Icon::FileText,
+                                Section::Text,
+                                current,
+                                cx,
+                            ))
+                            .child(nav_item(
                                 "nav-keys",
                                 "Keys",
                                 Icon::Command,
@@ -2245,7 +2048,7 @@ impl Render for SettingsView {
                             .min_w_0()
                             .min_h_0()
                             .overflow_y_scroll()
-                            .px(px(if compact { 14.0 } else { 24.0 }))
+                            .px(px(if compact { 14.0 } else { 16.0 }))
                             .pb(px(28.))
                             .child(content),
                     ),

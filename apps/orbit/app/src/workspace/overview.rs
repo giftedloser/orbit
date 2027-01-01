@@ -83,7 +83,7 @@ pub fn step(sel: usize, n: usize, cols: usize, dir: &str) -> usize {
 }
 
 /// Each pane of a tab, as a fraction of the tile.
-fn pane_rects(node: &PaneNode, r: [f32; 4], out: &mut Vec<(gpui::EntityId, [f32; 4])>) {
+pub(super) fn pane_rects(node: &PaneNode, r: [f32; 4], out: &mut Vec<(gpui::EntityId, [f32; 4])>) {
     match node {
         PaneNode::Leaf(v) => out.push((v.entity_id(), r)),
         PaneNode::Split {
@@ -219,7 +219,13 @@ impl Workspace {
         cx.stop_propagation();
     }
 
-    fn tile_data(&self, ix: usize, tab: &Tab, cx: &Context<Self>) -> TileData {
+    fn tile_data(
+        &self,
+        ix: usize,
+        tab: &Tab,
+        parts: super::TitleParts,
+        cx: &Context<Self>,
+    ) -> TileData {
         let palette = cx.global::<AppState>().palette.clone();
         let mut rects = Vec::new();
         match tab.zoomed {
@@ -236,10 +242,7 @@ impl Workspace {
                 Some((r, thumb, multi && id == tab.focused))
             })
             .collect();
-        let parts = self.tab_title_parts(tab, cx);
-        let busy = tab
-            .root
-            .leaves()
+        let busy = leaves
             .iter()
             .map(|l| l.read(cx).terminal.read(cx).busy())
             .fold(Busy::Idle, |a, b| match (a, b) {
@@ -300,7 +303,8 @@ impl Workspace {
             .tabs
             .iter()
             .enumerate()
-            .map(|(i, t)| self.tile_data(i, t, cx))
+            .zip(self.tab_labels(cx))
+            .map(|((i, t), parts)| self.tile_data(i, t, parts, cx))
             .collect();
 
         let (ax, ay) = (f32::from(area.origin.x), f32::from(area.origin.y));

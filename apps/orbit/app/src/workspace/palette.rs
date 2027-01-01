@@ -424,6 +424,8 @@ impl PaletteView {
             );
         }
         self.recent = 0;
+        let query = fuzzy::Query::new(&q);
+        let detail_query = q.to_lowercase();
         let mut scored: Vec<(i32, usize, Vec<usize>)> = self
             .items
             .iter()
@@ -432,12 +434,13 @@ impl PaletteView {
                 if matches!(it.kind, Kind::Connect(_)) {
                     return Some((i32::MAX, i, vec![]));
                 }
-                fuzzy::score(&q, &it.label)
+                query
+                    .score(&it.label)
                     .map(|(s, pos)| (s, i, pos))
                     .or_else(|| {
                         // Fall back to a plain substring hit in the detail line
                         // (e.g. find a script by its command), ranked lower.
-                        (q.len() >= 2 && it.detail.to_lowercase().contains(&q.to_lowercase()))
+                        (q.len() >= 2 && it.detail.to_lowercase().contains(&detail_query))
                             .then(|| (-50, i, vec![]))
                     })
             })
@@ -577,7 +580,10 @@ impl PaletteView {
                 });
             }
             Kind::Theme(name) => {
-                AppState::update_settings(cx, |s| s.appearance.theme = name);
+                AppState::update_settings(cx, |s| {
+                    s.appearance.theme = name;
+                    s.appearance.follow_system = false;
+                });
             }
             Kind::Folder(dir) => {
                 let _ = ws.update(cx, |w, cx| {

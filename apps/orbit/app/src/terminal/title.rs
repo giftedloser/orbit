@@ -27,6 +27,31 @@ pub struct TitleParts {
     pub dir: Option<PathBuf>,
 }
 
+/// Qualify folders only when the same name refers to different directories.
+/// Repeated tabs in one directory and explicit user titles stay untouched.
+pub fn disambiguate(labels: &mut [TitleParts]) {
+    if labels.len() < 2 {
+        return;
+    }
+    let mut dirs = HashMap::new();
+    let mut conflicts = std::collections::HashSet::new();
+    for part in labels.iter().filter(|p| p.kind == TitleKind::Folder) {
+        if let Some(dir) = &part.dir {
+            let first = dirs.entry(&part.primary).or_insert(dir);
+            if *first != dir {
+                conflicts.insert(part.primary.clone());
+            }
+        }
+    }
+    for part in labels {
+        if part.kind == TitleKind::Folder && conflicts.contains(&part.primary) {
+            if let Some(dir) = &part.dir {
+                part.primary = folder_with_parent(dir);
+            }
+        }
+    }
+}
+
 impl TitleParts {
     pub fn plain(s: impl Into<String>) -> Self {
         TitleParts {
@@ -314,4 +339,26 @@ mod tests {
         assert_eq!(folder_with_parent(Path::new("/Users/x/api/src")), "api/src");
         assert_eq!(folder_with_parent(Path::new("/src")), "src");
     }
+}
+
+#[test]
+fn only_ambiguous_folders_get_qualified() {
+    let folder = |dir: &str| TitleParts {
+        primary: "src".into(),
+        secondary: Some("main".into()),
+        kind: TitleKind::Folder,
+        dir: Some(dir.into()),
+    };
+    let mut labels = [
+        folder("api/src"),
+        folder("api/src"),
+        TitleParts::plain("src"),
+        folder("web/src"),
+    ];
+    disambiguate(&mut labels[..3]);
+    assert_eq!(labels[0].primary, "src");
+    disambiguate(&mut labels);
+    assert_eq!(labels[0].primary, folder_with_parent(Path::new("api/src")));
+    assert_ne!(labels[1].primary, labels[3].primary);
+    assert_eq!(labels[2].primary, "src");
 }

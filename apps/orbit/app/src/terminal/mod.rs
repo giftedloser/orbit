@@ -1,3 +1,4 @@
+pub(crate) mod backdrop;
 pub mod boxdraw;
 pub mod element;
 pub mod fx;

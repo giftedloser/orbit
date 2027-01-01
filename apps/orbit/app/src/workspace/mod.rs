@@ -18,7 +18,7 @@ mod statusbar;
 mod titlebar;
 mod tour;
 
-use crate::terminal::title::{TitleKind, TitleParts};
+use crate::terminal::title::TitleParts;
 use crate::terminal::view::Direction;
 use crate::{
     actions::*,
@@ -61,10 +61,9 @@ pub struct Tab {
 impl Tab {
     pub fn focused_pane(&self) -> Option<Entity<TerminalView>> {
         self.root
-            .leaves()
-            .into_iter()
-            .find(|l| l.entity_id() == self.focused)
-            .or_else(|| self.root.leaves().into_iter().next())
+            .find(self.focused)
+            .or_else(|| self.root.first())
+            .cloned()
     }
 }
 
@@ -107,6 +106,7 @@ struct Drag {
 }
 
 pub struct Workspace {
+    backdrop: crate::terminal::backdrop::WindowBackdrop,
     pub tabs: Vec<Tab>,
     pub active: usize,
     next_tab_id: usize,
@@ -196,7 +196,16 @@ impl Workspace {
                 break;
             }
         });
+        cx.observe_window_activation(window, |this, _, cx| {
+            this.backdrop.pause();
+            cx.notify();
+        })
+        .detach();
+        AppState::system_appearance(window, cx);
+        cx.observe_window_appearance(window, |_, w, cx| AppState::system_appearance(w, cx))
+            .detach();
         let mut this = Self {
+            backdrop: Default::default(),
             tabs: Vec::new(),
             active: 0,
             next_tab_id: 1,
@@ -339,7 +348,8 @@ impl Workspace {
             }
         };
         let terminal = cx.new(|cx| Terminal::attach(spawned, cx));
-        let view = cx.new(|cx| TerminalView::with_terminal(terminal, window, cx));
+        let view =
+            cx.new(|cx| TerminalView::with_terminal(self.backdrop.clone(), terminal, window, cx));
         let sub = cx.subscribe_in(&view, window, |this, pane, ev: &PaneEvent, window, cx| {
             this.on_pane_event(pane.clone(), ev, window, cx)
         });
@@ -419,10 +429,13 @@ impl Workspace {
         tab.activity = false;
         tab.bell = false;
         tab.done = None;
-        if let Some(p) = tab.focused_pane() {
-            window.focus(&p.focus_handle(cx));
-        }
         self.close_find(window, cx);
+        // A palette, dialog or Settings keeps the keyboard until it closes.
+        if self.overlay.is_none() {
+            if let Some(p) = self.focused_pane() {
+                window.focus(&p.focus_handle(cx));
+            }
+        }
         self.update_window_title(window, cx);
         cx.notify();
     }
@@ -439,8 +452,9 @@ impl Workspace {
     fn label_signature(&self, cx: &App) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        for t in &self.tabs {
-            self.tab_title(t, cx).hash(&mut h);
+        for title in self.tab_labels(cx) {
+            title.primary.hash(&mut h);
+            title.secondary.hash(&mut h);
         }
         h.finish()
     }
@@ -449,34 +463,29 @@ impl Workspace {
         self.tab_title_parts(tab, cx).joined()
     }
 
-    /// A tab's title in parts (see `TitleParts`). Two tabs sitting in
-    /// same-named folders get the parent added: `api/src`, `web/src`.
+    // Sample each shell once for the whole strip, even with duplicate folder names.
+    fn tab_labels(&self, cx: &App) -> Vec<TitleParts> {
+        let mut labels: Vec<_> = self
+            .tabs
+            .iter()
+            .map(|tab| {
+                if let Some(name) = &tab.title {
+                    return TitleParts::plain(name.clone());
+                }
+                tab.focused_pane()
+                    .map(|p| p.read(cx).title_parts(cx))
+                    .unwrap_or_else(|| TitleParts::plain("shell"))
+            })
+            .collect();
+        crate::terminal::title::disambiguate(&mut labels);
+        labels
+    }
+
     pub fn tab_title_parts(&self, tab: &Tab, cx: &App) -> TitleParts {
-        if let Some(t) = &tab.title {
-            return TitleParts::plain(t.clone());
-        }
-        let Some(mut parts) = tab.focused_pane().map(|p| p.read(cx).title_parts(cx)) else {
+        let Some(i) = self.tabs.iter().position(|t| t.id == tab.id) else {
             return TitleParts::plain("shell");
         };
-        if parts.kind == TitleKind::Folder {
-            if let Some(dir) = parts.dir.clone() {
-                let clash = self
-                    .tabs
-                    .iter()
-                    .filter(|t| t.id != tab.id && t.title.is_none())
-                    .filter_map(|t| t.focused_pane())
-                    .any(|p| {
-                        let o = p.read(cx).title_parts(cx);
-                        o.kind == TitleKind::Folder
-                            && o.primary == parts.primary
-                            && o.dir.as_deref() != Some(dir.as_path())
-                    });
-                if clash {
-                    parts.primary = crate::terminal::title::folder_with_parent(&dir);
-                }
-            }
-        }
-        parts
+        self.tab_labels(cx).swap_remove(i)
     }
 
     fn on_pane_event(
@@ -494,6 +503,9 @@ impl Workspace {
             PaneEvent::Focused => {
                 let tab = &mut self.tabs[tab_ix];
                 tab.focused = pid;
+                if tab.zoomed.is_some() {
+                    tab.zoomed = Some(pid);
+                }
                 if tab_ix != self.active {
                     self.active = tab_ix;
                 }
@@ -724,6 +736,7 @@ impl Workspace {
         };
         self.subs.retain(|(id, _)| *id != pid);
         let tab = &mut self.tabs[tab_ix];
+        let lost_focus = tab.focused == pid;
         if tab.zoomed == Some(pid) {
             tab.zoomed = None;
         }
@@ -739,16 +752,20 @@ impl Workspace {
         }
         tab.sync_split_flags(cx);
         let leaves = tab.root.leaves();
+        // Closing a background shell must not steal keyboard focus.
         let next = leaves
-            .get(idx.saturating_sub(1))
+            .iter()
+            .find(|p| p.entity_id() == tab.focused)
+            .or_else(|| leaves.get(idx.saturating_sub(1)))
             .or(leaves.first())
             .cloned();
         if let Some(n) = next {
             tab.focused = n.entity_id();
-            if tab.leaves_count() == 1 {
+            if leaves.len() == 1 {
+                tab.zoomed = None;
                 tab.broadcast = false;
             }
-            if tab_ix == self.active {
+            if lost_focus && tab_ix == self.active && self.overlay.is_none() {
                 window.focus(&n.focus_handle(cx));
             }
         }
@@ -771,9 +788,16 @@ impl Workspace {
             self.close_window(window, cx);
             return;
         }
-        if self.active >= self.tabs.len() || ix < self.active || (ix == self.active && ix > 0) {
-            self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
+        // A tab closing in the background leaves the keyboard, and an open
+        // search, where they are.
+        if ix != self.active {
+            if ix < self.active {
+                self.active -= 1;
+            }
+            cx.notify();
+            return;
         }
+        self.active = self.active.saturating_sub(1);
         self.activate_tab(self.active, window, cx);
     }
 
@@ -866,10 +890,42 @@ impl Workspace {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        let bounds_of = |p: &Entity<TerminalView>| p.read(cx).layout.bounds;
-        if let Some(n) = tab.root.neighbor(tab.focused, dir, &bounds_of) {
-            window.focus(&n.focus_handle(cx));
+        // A zoomed terminal's bounds cover its neighbours. Use the real
+        // split proportions until the whole tree is laid out again.
+        let mut rects = Vec::new();
+        if tab.zoomed.is_some() {
+            overview::pane_rects(&tab.root, [0., 0., 1., 1.], &mut rects);
         }
+        let bounds_of = |p: &Entity<TerminalView>| {
+            if let Some((_, [x, y, w, h])) = rects.iter().find(|(id, _)| *id == p.entity_id()) {
+                let size = window.viewport_size();
+                gpui::Bounds::new(
+                    gpui::point(size.width * *x, size.height * *y),
+                    gpui::size(size.width * *w, size.height * *h),
+                )
+            } else {
+                p.read(cx).layout.bounds
+            }
+        };
+        if let Some(n) = tab.root.neighbor(tab.focused, dir, &bounds_of) {
+            self.select_pane(&n, window, cx);
+        }
+    }
+
+    fn select_pane(
+        &mut self,
+        pane: &Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let tab = &mut self.tabs[self.active];
+        tab.focused = pane.entity_id();
+        if tab.zoomed.is_some() {
+            tab.zoomed = Some(tab.focused);
+        }
+        window.focus(&pane.focus_handle(cx));
+        self.update_window_title(window, cx);
+        cx.notify();
     }
 
     fn focus_cycle(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -890,7 +946,7 @@ impl Workspace {
         } else {
             (i + n - 1) % n
         };
-        window.focus(&leaves[next].focus_handle(cx));
+        self.select_pane(&leaves[next], window, cx);
     }
 
     // ── overlays ──────────────────────────────────────────────────────────
@@ -1200,7 +1256,7 @@ impl Workspace {
                     p.update(cx, |v, cx| v.clear_search(cx));
                 }
             }
-            if let Some(p) = self.focused_pane() {
+            if let Some(p) = self.focused_pane().filter(|_| self.overlay.is_none()) {
                 window.focus(&p.focus_handle(cx));
             }
             cx.notify();
@@ -1237,11 +1293,12 @@ impl Workspace {
                     .appearance
                     .pane_headers
                     .clone();
-                let show_header = match headers.as_str() {
-                    "always" => true,
-                    "never" => false,
-                    _ => multi,
-                };
+                let show_header = self.tabs[tab_ix].zoomed.is_some()
+                    || match headers.as_str() {
+                        "always" => true,
+                        "never" => false,
+                        _ => multi,
+                    };
                 div()
                     .size_full()
                     .relative()
@@ -1440,7 +1497,12 @@ impl Workspace {
             ),
         };
         let title = v.title(cx);
-        let place = if place == title { String::new() } else { place };
+        let zoomed = self.tabs[tab_ix].zoomed == Some(pid);
+        let place = if place == title {
+            String::new()
+        } else {
+            compact_path(&place)
+        };
         let number = multi
             .then(|| {
                 self.tabs
@@ -1469,9 +1531,14 @@ impl Workspace {
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, w, cx| {
-                    // Act on this pane: focus it first.
-                    if let Some(tab) = this.tabs.get_mut(tab_ix) {
-                        tab.focused = pid;
+                    // Closing a neighbour shouldn't change the input target.
+                    if !matches!(i, Icon::Close) {
+                        if let Some(tab) = this.tabs.get_mut(tab_ix) {
+                            tab.focused = pid;
+                            if let Some(target) = tab.focused_pane() {
+                                w.focus(&target.focus_handle(cx));
+                            }
+                        }
                     }
                     match i {
                         Icon::SplitRight => this.split(Axis::Horizontal, w, cx),
@@ -1500,30 +1567,48 @@ impl Workspace {
         div()
             .id(SharedString::from(format!("pane-header-{pid:?}")))
             .group(group.clone())
-            .h(px(22.))
+            .h(px(26.))
+            .when(focused, |d| d.bg(p.accent.opacity(0.055)))
             .flex_none()
             .px(px(10.))
             .flex()
             .items_center()
             .gap(px(7.))
             .border_b_1()
-            .border_color(p.line.opacity(0.7))
+            .border_color(if focused {
+                p.accent.opacity(0.20)
+            } else {
+                p.line.opacity(0.7)
+            })
             .text_size(px(11.5))
             .when_some(number, |d, n| {
                 d.child(
                     div()
                         .flex_none()
+                        .min_w(px(16.))
+                        .h(px(16.))
+                        .rounded(px(4.))
+                        .flex()
+                        .px(px(3.))
+                        .items_center()
+                        .justify_center()
+                        .bg(if focused {
+                            p.accent.opacity(0.16)
+                        } else {
+                            p.hover
+                        })
                         .font_family(ui::mono_font(cx))
                         .text_size(px(10.5))
-                        .text_color(if focused { p.accent } else { p.fg_faint })
+                        .text_color(if focused { p.accent } else { p.fg_dim })
                         .child(n.to_string()),
                 )
             })
             .children(dot_el)
             .child(
                 div()
-                    .flex_none()
-                    .max_w(px(220.))
+                    .min_w_0()
+                    .flex_shrink()
+                    .max_w(px(200.))
                     .truncate()
                     .text_color(if focused { p.fg } else { p.fg_dim })
                     .child(title),
@@ -1537,6 +1622,33 @@ impl Workspace {
                     .text_color(p.fg_faint)
                     .child(place),
             )
+            .when(zoomed, |d| {
+                d.child(
+                    div()
+                        .id("restore-panes")
+                        .occlude()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .h(px(19.))
+                        .px(px(7.))
+                        .rounded(px(5.))
+                        .cursor_pointer()
+                        .bg(p.accent.opacity(0.11))
+                        .text_color(p.accent)
+                        .hover(|s| s.bg(p.accent.opacity(0.2)))
+                        .child(ui::icon(Icon::Zoom, 11., p.accent))
+                        .child(format!(
+                            "Zoomed · {} of {}",
+                            number.unwrap_or(1),
+                            self.tabs[tab_ix].leaves_count()
+                        ))
+                        .tooltip(ui::tip_for("Restore panes", "toggle_zoom_pane", cx))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(|_, w, cx| w.dispatch_action(Box::new(ToggleZoomPane), cx)),
+                )
+            })
             .when(broadcast, |d| {
                 d.child(
                     div()
@@ -1559,19 +1671,22 @@ impl Workspace {
                     .group_hover(group, |s| s.visible())
                     .child(act(format!("ph-sr-{pid:?}"), Icon::SplitRight, cx))
                     .child(act(format!("ph-sd-{pid:?}"), Icon::SplitDown, cx))
-                    .when(multi, |d| {
+                    .when(multi && !zoomed, |d| {
                         d.child(act(format!("ph-zoom-{pid:?}"), Icon::Zoom, cx))
                     })
                     .child(act(format!("ph-close-{pid:?}"), Icon::Close, cx)),
             )
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, w, cx| {
+                cx.listener(move |this, ev: &gpui::MouseDownEvent, w, cx| {
                     if let Some(tab) = this.tabs.get_mut(tab_ix) {
                         tab.focused = pid;
                     }
                     if let Some(p) = this.focused_pane() {
                         w.focus(&p.focus_handle(cx));
+                    }
+                    if multi && ev.click_count == 2 {
+                        w.dispatch_action(Box::new(ToggleZoomPane), cx);
                     }
                     cx.notify();
                 }),
@@ -1605,11 +1720,14 @@ impl Workspace {
         if len <= px(1.) {
             return;
         }
-        let frac = ((pos - start) / len).clamp(0.05, 0.95);
+        let frac = (pos - start) / len;
         let i = drag.index;
+        if i + 1 >= ratios.len() {
+            return;
+        }
         let before: f32 = ratios[..i].iter().sum();
         let pair = ratios[i] + ratios[i + 1];
-        let new_i = (frac - before).clamp(0.05, pair - 0.05);
+        let new_i = panes::clamp_split(frac - before, pair);
         ratios[i] = new_i;
         ratios[i + 1] = pair - new_i;
         cx.notify();
@@ -1626,34 +1744,25 @@ impl Workspace {
             return div().into_any_element();
         };
         let look = PaneLook::from(&cx.global::<AppState>().settings.appearance);
-        let p = ui::palette(cx);
-        let multi = tab.root.leaves().len() > 1;
+        let leaves = tab.root.leaves();
+        let multi = leaves.len() > 1;
         let broadcast = tab.broadcast && multi;
-        let body = if let Some(z) = tab
-            .zoomed
-            .and_then(|z| tab.root.leaves().into_iter().find(|l| l.entity_id() == z))
-        {
-            let r = px(look.radius);
-            div()
-                .size_full()
-                .relative()
-                .child(z)
-                .when(look.cards, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(r)
-                            .border_1()
-                            .border_color(p.line),
-                    )
-                })
-                .into_any_element()
+        let body = if let Some(z) = tab.zoomed.and_then(|id| tab.root.find(id)) {
+            // Use the regular pane header for restore, outside the terminal grid.
+            self.render_node(
+                &PaneNode::Leaf(z.clone()),
+                vec![],
+                self.active,
+                multi,
+                broadcast,
+                look,
+                cx,
+            )
         } else {
             self.render_node(&tab.root, vec![], self.active, multi, broadcast, look, cx)
         };
-        let count = tab.root.leaves().len();
-        let margin = if look.cards { look.gap + 2.0 } else { 0.0 };
+        // Flush, or `gap` round the cards and `top` under the title bar.
+        let spacing = ui::chrome::Spacing::of(look.gap);
         div()
             .flex_1()
             .min_w_0()
@@ -1661,13 +1770,12 @@ impl Workspace {
             .flex()
             .flex_col()
             .relative()
-            .px(px(margin))
-            .pb(px(margin))
-            .when(look.cards, |d| d.gap(px(look.gap)).pt(px(2.)))
+            .px(px(spacing.gap))
+            .pb(px(spacing.gap))
+            .pt(px(spacing.top))
+            .when(look.cards, |d| d.gap(px(look.gap)))
             .when(broadcast, |d| {
-                let names: Vec<String> = tab
-                    .root
-                    .leaves()
+                let names: Vec<String> = leaves
                     .iter()
                     .enumerate()
                     .map(|(i, l)| format!("{} · {}", i + 1, l.read(cx).title(cx)))
@@ -1684,28 +1792,6 @@ impl Workspace {
                     d.child(self.render_find_bar(f, cur, total, window, cx))
                 },
             ))
-            .when(tab.zoomed.is_some(), |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .top(px(margin + 10.))
-                        .right(px(margin + 14.))
-                        .px(px(8.))
-                        .h(px(22.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(11.))
-                        .bg(p.panel_2)
-                        .border_1()
-                        .border_color(p.line_strong)
-                        .text_size(px(10.5))
-                        .font_family(ui::mono_font(cx))
-                        .text_color(p.fg_muted)
-                        .child(ui::icon(Icon::Zoom, 12., p.accent))
-                        .child(format!("ZOOMED · 1 of {count}")),
-                )
-            })
             .into_any_element()
     }
 
@@ -1957,8 +2043,10 @@ impl Workspace {
             let b = s.as_bytes();
             let mut i = 0;
             while i < b.len() {
-                if b[i] == b'%' && i + 2 < b.len() {
-                    if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                if b[i] == b'%' {
+                    // `get`: what follows may not be whole characters.
+                    let hex = s.get(i + 1..i + 3);
+                    if let Some(v) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
                         out.push(v);
                         i += 3;
                         continue;
@@ -2025,7 +2113,10 @@ impl Workspace {
         }
         if let Some(name) = step.strip_prefix("theme:") {
             let name = name.to_string();
-            AppState::update_settings(cx, |s| s.appearance.theme = name);
+            AppState::update_settings(cx, |s| {
+                s.appearance.theme = name;
+                s.appearance.follow_system = false;
+            });
             return;
         }
         // "menu:Commands" opens the app menu, with that submenu open.
@@ -2492,6 +2583,8 @@ impl Workspace {
             "splitdown" => Some(Box::new(SplitDown)),
             "scripts" => Some(Box::new(ShowScripts)),
             "hosts" => Some(Box::new(ShowHosts)),
+            "zoom" => Some(Box::new(ToggleZoomPane)),
+            "nextpane" => Some(Box::new(FocusNextPane)),
             "newtab" => Some(Box::new(NewTab)),
             "overview" => Some(Box::new(ShowOverview)),
             "broadcast" => Some(Box::new(ToggleBroadcast)),
@@ -2812,7 +2905,8 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
                 let _ = pane.update(cx, |v, cx| {
                     let mut bytes = on_connect.replace('\n', "\r").into_bytes();
                     bytes.push(b'\r');
-                    v.send_input(bytes, cx);
+                    // This host's own commands, not typing to broadcast.
+                    v.receive_broadcast(&bytes, cx);
                 });
                 snippet_sent = true;
             }
@@ -2826,6 +2920,7 @@ fn login_flow(pane: Entity<TerminalView>, host: Host, cx: &mut Context<Workspace
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.backdrop.prepare(window, cx);
         let state = cx.global::<AppState>();
         let p = state.palette.clone();
         let a = state.settings.appearance.clone();
@@ -3361,4 +3456,27 @@ mod tests {
             assert_eq!(pw.look(prompt, 0, true, at(ms)), PasswordStep::Hold);
         }
     }
+}
+
+/// Keep the end of a long working directory visible in a narrow pane.
+fn compact_path(path: &str) -> String {
+    if path.chars().count() <= 36 {
+        return path.to_owned();
+    }
+    let start = path.char_indices().rev().nth(31).map_or(0, |(i, _)| i);
+    let tail = &path[start..];
+    let cut = tail
+        .find(['/', '\\'])
+        .filter(|i| tail.len() - *i > 12)
+        .unwrap_or(0);
+    format!("…{}", &tail[cut..])
+}
+
+#[test]
+fn pane_paths_keep_the_working_folder() {
+    assert_eq!(compact_path("~/app"), "~/app");
+    assert!(
+        compact_path("~/projects/a-very-long-path/to/workspace/日本語/api")
+            .ends_with("/日本語/api")
+    );
 }

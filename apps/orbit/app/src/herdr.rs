@@ -188,22 +188,6 @@ pub fn run(bin: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_agents() {
-        let v: serde_json::Value = serde_json::from_str(
-            r#"{"result":{"agents":[{"pane_id":"w1:p2","agent_status":"working","name":"reviewer","cwd":"/src"}]}}"#,
-        )
-        .unwrap();
-        let a: Vec<Agent> = serde_json::from_value(v["result"]["agents"].clone()).unwrap();
-        assert_eq!(a[0].label(), "reviewer");
-        assert_eq!(a[0].agent_status, "working");
-    }
-}
-
 // ── app-wide live state ───────────────────────────────────────────────────
 
 /// Latest herdr state, shared by every window. `None` until first probe.
@@ -264,4 +248,20 @@ pub fn init(cx: &mut gpui::App) {
             .await;
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_agents() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"result":{"agents":[{"pane_id":"w1:p2","agent_status":"working","name":"reviewer","cwd":"/src"}]}}"#,
+        )
+        .unwrap();
+        let a: Vec<Agent> = serde_json::from_value(v["result"]["agents"].clone()).unwrap();
+        assert_eq!(a[0].label(), "reviewer");
+        assert_eq!(a[0].agent_status, "working");
+    }
 }

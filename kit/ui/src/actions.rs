@@ -8,6 +8,7 @@ actions!(
     orbit,
     [
         Copy,
+        Cut,
         Paste,
         SelectAll,
         // overlays
@@ -30,6 +31,10 @@ actions!(
         WordRight,
         SelectLeft,
         SelectRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectHome,
+        SelectEnd,
         Home,
         End,
         InsertNewline,

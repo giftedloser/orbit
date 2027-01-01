@@ -1,9 +1,14 @@
 //! Backdrops: a painted scene behind the terminal's text, printed as ordered
 //! dither in a few colours. Every theme has one, painted in that theme's own
 //! colours, so changing theme changes the picture. Made once per layout off
-//! the UI thread; nothing moves, so it costs nothing after that.
+//! the UI thread. Optional motion is drawn separately over this cached print.
 
+mod motion;
 use gpui::RenderImage;
+pub use motion::{
+    animated, motion_hint, moves, paint_live, paint_motion, paint_satellite, scene_label, scene_of,
+    step_scene, step_strength,
+};
 use std::sync::Arc;
 use univrs_core::theme::Theme;
 
@@ -76,7 +81,59 @@ impl std::fmt::Debug for OwnScene {
     }
 }
 
+mod corona;
+pub use corona::ECLIPSE;
+pub mod plates;
+pub const PARALLAX: Scene = Scene::Own(&OwnScene {
+    name: "parallax",
+    label: "Parallax",
+    dot: parallax_dot,
+});
+fn parallax_dot(look: &Look, x: f32, y: f32, aspect: f32, _: f32) -> Rgb {
+    static ART: std::sync::OnceLock<image::RgbImage> = std::sync::OnceLock::new();
+    let art = ART.get_or_init(|| {
+        image::load_from_memory(include_bytes!("../../assets/backdrops/parallax.png"))
+            .expect("bundled Parallax PNG")
+            .into_rgb8()
+    });
+    let ratio = art.width() as f32 / art.height() as f32;
+    let u = (x - 0.5) * (aspect / ratio).max(1.) + 0.5;
+    let v = (y - 0.5) * (ratio / aspect).max(1.) + 0.5;
+    // Contain the entire original print, with the surrounding sky in the same ink.
+    if !(0.0..1.).contains(&u) || !(0.0..1.).contains(&v) {
+        return rgb(look.paper.unwrap_or(look.deep));
+    }
+    // Preserve fine stars between sample centres in the already dithered artwork.
+    let x = ((u * art.width() as f32) as u32).min(art.width() - 1);
+    let y = ((v * art.height() as f32) as u32).min(art.height() - 1);
+    let mut px = art.get_pixel(x, y).0;
+    for sy in y.saturating_sub(1)..=(y + 1).min(art.height() - 1) {
+        for sx in x.saturating_sub(1)..=(x + 1).min(art.width() - 1) {
+            let other = art.get_pixel(sx, sy).0;
+            if other[0] > px[0] {
+                px = other;
+            }
+        }
+    }
+    let intensity = ((px[0] as f32 - 13.) / 242.).clamp(0., 1.).sqrt();
+    if let Some(paper) = look.paper {
+        mix(rgb(paper), rgb(look.glow), intensity)
+    } else {
+        mix(
+            mix(rgb(look.deep), rgb(look.glow), intensity),
+            rgb(look.hot),
+            ((px[1] as f32 - 90.) / 165.).clamp(0., 1.),
+        )
+    }
+}
 impl Scene {
+    pub fn family() -> impl Iterator<Item = Scene> {
+        Self::ALL
+            .into_iter()
+            .chain([Self::Moon, Self::Comet, ECLIPSE, PARALLAX])
+            .chain(plates::PLATES)
+    }
+
     pub const ALL: [Scene; 13] = [
         Scene::Orbit,
         Scene::Horizon,
@@ -137,43 +194,55 @@ impl Scene {
     }
 
     pub fn from_name(s: &str) -> Option<Scene> {
-        Scene::ALL
-            .into_iter()
-            .chain([Scene::Moon, Scene::Comet])
-            .find(|sc| sc.name() == s)
+        Self::family().find(|sc| sc.name() == s)
     }
 
     /// The scene that suits a theme: each original has its own, the
     /// community favourites are hand-picked, and any other theme gets a
     /// steady pick from its name.
     pub fn for_theme(name: &str) -> Scene {
+        if matches!(name, "Corona" | "Corona Light") {
+            return plates::TRANSIT;
+        }
+        if matches!(name, "Parallax" | "Parallax Light") {
+            return plates::SPIRAL;
+        }
         if name.eq_ignore_ascii_case("Moon") || name.eq_ignore_ascii_case("Moon Light") {
-            return Scene::Moon;
+            return plates::EARTHRISE;
         }
         if ["Reach", "Reach Light", "Reach Blue"]
             .iter()
             .any(|r| name.eq_ignore_ascii_case(r))
         {
-            return Scene::Comet;
+            return plates::METEORS;
         }
         match name {
-            "Orbit" | "Orbit Light" => Scene::Ring,
-            "Copper" | "One Dark" => Scene::Horizon,
-            "Ember" => Scene::Embers,
-            "Glacier" | "Nord" => Scene::Ice,
-            "Moss" | "Everforest" => Scene::Contours,
-            "Midnight" | "Tokyo Night" => Scene::Night,
-            "Mono" | "Solarized Dark" => Scene::Ripples,
-            "Paper" | "Catppuccin Latte" | "Kanagawa" => Scene::Ink,
-            "Signal" => Scene::Signal,
-            "Dusk" | "Gruvbox Dark" => Scene::Dusk,
-            "Catppuccin Mocha" => Scene::Aurora,
-            "Dracula" | "Rosé Pine" => Scene::Drift,
+            "Orbit" | "Orbit Light" => plates::RINGS,
+            "Copper" => plates::STORM,
+            "Ember" => plates::FLARE,
+            "Glacier" => plates::PLUME,
+            "Moss" => plates::GLOBE,
+            "Midnight" => plates::TRAILS,
+            "Mono" => plates::HORIZON,
+            "Paper" => plates::ORRERY,
+            "Signal" => plates::PULSAR,
+            "Dusk" => plates::DUNES,
+            "Catppuccin Latte" => plates::CLOUDS,
+            "Catppuccin Mocha" => plates::NEBULA,
+            "Dracula" => plates::EYE,
+            "Everforest" => plates::PINES,
+            "Gruvbox Dark" => plates::MESA,
+            "Kanagawa" => plates::WAVE,
+            "Nord" => plates::FJORD,
+            "One Dark" => plates::TWINS,
+            "Rosé Pine" => plates::ROSE,
+            "Solarized Dark" => plates::SUNSPOTS,
+            "Tokyo Night" => plates::SKYLINE,
             _ => {
                 let h = name
                     .bytes()
                     .fold(5381u32, |a, b| a.wrapping_mul(33) ^ b as u32);
-                Scene::ALL[h as usize % Scene::ALL.len()]
+                plates::PLATES[h as usize % plates::PLATES.len()]
             }
         }
     }
@@ -183,6 +252,8 @@ impl Scene {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Look {
     pub scene: Scene,
+    /// Omit the printed glint only when its live counterpart is enabled.
+    pub moving_ring: bool,
     /// The darkest tone (the terminal's background).
     pub deep: u32,
     /// The sky: the theme's blue, pushed toward the background.
@@ -223,6 +294,7 @@ impl Look {
         let n = &theme.terminal.normal;
         Look {
             scene,
+            moving_ring: false,
             deep: c(deep),
             sky: c(n[4].mix(deep, 0.72)),
             glow: c(theme.ui.accent),
@@ -248,7 +320,19 @@ pub struct Slice {
 pub fn image(look: Look, slice: Slice) -> Option<Arc<RenderImage>> {
     let (w, h) = slice.size;
     let buf = image::RgbaImage::from_raw(w, h, render(look, slice))?;
-    Some(Arc::new(RenderImage::new([image::Frame::new(buf)])))
+    let base = image::Frame::new(buf);
+    if look.moving_ring {
+        // GPUI owns both textures under one image ID. Dropping a retired
+        // slice also drops the small highlight texture from the atlas.
+        let (side, pixels) = glint_texture(&look, slice.window.1);
+        let light = image::RgbaImage::from_raw(side, side, pixels)?;
+        Some(Arc::new(RenderImage::new(vec![
+            base,
+            image::Frame::new(light),
+        ])))
+    } else {
+        Some(Arc::new(RenderImage::new([base])))
+    }
 }
 
 // ── painting ─────────────────────────────────────────────────────────────
@@ -359,7 +443,7 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             let (u, v) = rot(-0.42);
             let warp = fbm(u * 1.5, v * 1.5, 11, 4);
             // The light crosses the lower right, away from where text starts.
-            let v2 = v - 0.14 + 0.05 * (u * 2.2).sin() + 0.08 * (warp - 0.5);
+            let v2 = v - 0.19 + 0.22 * (u - 0.2).powi(2) + 0.036 * (warp - 0.5);
             let streak = fbm(u * 2.0, v2 * 38.0, 21, 5);
             let streak2 = fbm(u * 1.2, v2 * 14.0, 31, 4);
             let band = (-(v2 / 0.09).powi(2)).exp();
@@ -387,7 +471,9 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             };
             let rim = (-((v2 + 0.05) / 0.06).powi(2)).exp() * (0.5 + 0.8 * streak2);
             let base = add(base, scale(rgb(look.rim), rim * 0.55));
-            let t = band * (0.45 + 0.9 * streak) * (0.6 + 0.6 * streak2) + hotline * 0.55 * streak;
+            let sunrise = (-((u - 0.31) / 0.18).powi(2)).exp();
+            let t = band * (0.22 + 0.74 * streak) * (0.54 + 0.62 * streak2)
+                + hotline * (0.34 + 0.68 * sunrise);
             let fire = grad(
                 &[
                     (0.0, scale(deep, 0.4)),
@@ -406,70 +492,58 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             )
         }
         Scene::Dusk => {
-            let sky_t = y * 1.15 + 0.08 * (fbm(x * 3.0, y * 12.0, 5, 4) - 0.5);
-            let mut c = grad(
+            // Broad bands of twilight and three uninterrupted silhouettes.
+            // Place the sun just inside the pass, with the lower edge hidden.
+            let px = x * aspect;
+            let dx = px - aspect * 0.70;
+            let d = dx.hypot(y - 0.547);
+            let plum = mix(sky, rgb(look.tint), 0.24);
+            let sky_light = grad(
                 &[
-                    (0.0, scale(deep, 0.8)),
-                    (0.38, sky),
-                    (0.6, mix(sky, glow, 0.6)),
-                    (0.72, glow),
-                    (0.85, hot),
+                    (0., deep),
+                    (0.30, sky),
+                    (0.46, plum),
+                    (0.61, mix(glow, plum, 0.68)),
+                    (0.70, glow),
                 ],
-                sky_t,
+                y,
             );
-            // The sun, low on the far ridge, in thin bands of haze.
-            let (sx, sy) = ((x - 0.7) * aspect, y - 0.6);
-            let d = (sx * sx + sy * sy).sqrt();
-            let halo = (-d / 0.16).exp() * 0.8;
-            let bands = 0.75 + 0.25 * ((y * 140.0).sin() * 0.5 + 0.5);
-            c = add(c, scale(mix(glow, hot, 0.5), halo * bands));
-            if d < 0.075 {
-                c = mix(
-                    c,
-                    mix(hot, WHITE, 0.35),
-                    ((0.075 - d) / 0.01).min(1.0) * bands,
-                );
-            }
-            let ridges = [
-                (0.6, 0.07, 0.55, 0.5),
-                (0.7, 0.06, 0.7, 0.3),
-                (0.82, 0.05, 0.85, 0.0),
-            ];
-            for (i, (base, amp, dark, haze)) in ridges.into_iter().enumerate() {
-                let n = fbm(x * (2.5 + i as f32), i as f32 * 3.1, 60 + i as i64, 6);
-                let ridge = base - amp * (n - 0.3) * 2.0;
+            let mut c = add(sky_light, scale(glow, 0.44 * (-d * 5.).exp()));
+            c = mix(c, mix(hot, WHITE, 0.28), smooth(0.066, 0.062, d));
+            for (i, base) in [0.595, 0.715, 0.86].into_iter().enumerate() {
+                if y < base - 0.16 {
+                    continue;
+                }
+                let u = dx * (2.4 + i as f32 * 0.7);
+                let ridge = base
+                    - 0.13 * (fbm(u, 1.5, 60 + i as i64, 4) - 0.45)
+                    - 0.058 * (1. - (u * 2.1 + i as f32).cos());
                 if y > ridge {
-                    let col = mix(mix(sky, rgb(look.tint), 0.15), deep, dark);
-                    let layer = grad(&[(0.0, col), (1.0, scale(deep, 0.5))], (y - ridge) * 3.0);
-                    c = mix(scale(c, haze * 0.5), layer, 1.0 - haze);
+                    let hue = mix(plum, glow, 0.16);
+                    c = mix(deep, hue, [0.72, 0.35, 0.11][i] * (-(y - ridge) * 2.).exp());
                 }
             }
             c
         }
         Scene::Aurora => {
-            let base = grad(&[(0.0, scale(deep, 0.6)), (1.0, mix(deep, sky, 0.5))], y);
+            let px = x * aspect;
             let aura = rgb(look.aura);
-            let w = fbm(x * 2.0, y * 0.8, 71, 4);
-            let centre = 0.56 + 0.13 * (x * 5.5 + w * 4.0).sin();
-            let curtain =
-                (-(y - centre).max(0.0) / 0.05).exp() * (-(centre - y).max(0.0) / 0.22).exp();
-            let rays = fbm(x * 60.0 + w * 8.0, y * 1.5, 81, 4);
-            let t = curtain * (0.35 + 0.9 * rays);
-            let col = grad(
-                &[
-                    (0.0, [0.0; 3]),
-                    (0.3, mix(aura, deep, 0.65)),
-                    (0.6, aura),
-                    (0.85, mix(aura, WHITE, 0.55)),
-                    (1.0, mix(aura, WHITE, 0.85)),
-                ],
-                t,
-            );
-            let tint = scale(
-                rgb(look.tint),
-                (-(centre - 0.12 - y).max(0.0) / 0.08).exp() * curtain * 0.3,
-            );
-            add(add(base, scale(col, (t * 1.4).clamp(0.0, 1.0))), tint)
+            let mut c = mix(deep, sky, 0.32 * y);
+            for i in 0..2 {
+                let k = i as f32;
+                let u = px + 0.09 * y + k * 0.31;
+                let fold = fbm(u * 2.4, 0.4, 71 + i, 3);
+                let foot =
+                    0.55 + 0.19 * k + 0.105 * (u * 4.1 + fold * 1.8).sin() + 0.032 * (u * 8.).cos();
+                let v = foot - y;
+                let ray = fbm(u * 85., y * 1.6, 81 + i, 3);
+                let curtain = (-(v.max(0.) / (0.12 + 0.24 * ray) + (-v).max(0.) / 0.019)).exp();
+                let tint = mix(aura, rgb(look.tint), smooth(0., 0.32, v) + 0.13 * k);
+                let edge = (-v.abs() * 68.).exp();
+                let brightness = (0.24 + 0.84 * ray) * curtain + 0.28 * edge;
+                c = add(c, scale(tint, brightness * (0.30 + 0.57 * k)));
+            }
+            c
         }
         // Printed per dot in `saturn_dot`.
         Scene::Orbit | Scene::Ring | Scene::Moon | Scene::Comet | Scene::Own(_) => deep,
@@ -505,7 +579,12 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
                     spark = spark.max(b * (-(d / 0.0035).powi(2)).exp());
                 }
             }
-            add(c, scale(mix(glow, hot, 0.6), spark * 1.3))
+            let v = px - 0.26 * (1. - y) + 0.034 * (y * 12.).sin();
+            let curl = fbm(v * 3., y * 1.6, 136, 3);
+            let smoke = fbm(v * 5. + curl * 3.8, y * 2.7, 137, 4);
+            let fire = smooth(0.43, 0.72, smoke) * (0.34 + 0.66 * curl) * y.powi(2);
+            let c = add(c, scale(glow, fire * 0.38));
+            add(c, scale(mix(glow, hot, 0.7), spark * 1.28))
         }
         Scene::Ice => {
             let px = x * aspect;
@@ -566,14 +645,15 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             let e = 0.002;
             let (gx, gy) = ((hill(px + e, y) - h) / e, (hill(px, y + e) - h) / e);
             let g = (gx * gx + gy * gy).sqrt().max(0.05);
-            let n = 22.0;
+            let n = 17.0;
             let f = h * n;
             let index = (f.round() as i64).rem_euclid(5) == 0;
             let dist = (f - f.round()).abs() / (n * g);
-            let w = if index { 0.0026 } else { 0.0016 };
+            let w = if index { 0.0042 } else { 0.0024 };
             let line = (-(dist / w).powi(2)).exp() * if index { 1.0 } else { 0.7 };
             let fill = grad(&[(0.0, scale(deep, 0.7)), (1.0, mix(deep, sky, 0.6))], h);
-            let fade = smooth(0.25, 0.95, x * 0.55 + y * 0.65);
+            let fade = smooth(0.12, 0.85, x * 0.55 + y * 0.65);
+            let fill = mix(fill, glow, 0.068 * fade * smooth(0.24, 0.85, h));
             let ink = if index {
                 mix(glow, hot, 0.3)
             } else {
@@ -588,21 +668,21 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             // The galaxy: a cloudy band with dark dust lanes.
             let (u, v) = rot(0.5);
             let cloud = fbm(u * 3.0, v * 3.0, 171, 5);
-            let band = (-(v / 0.16).powi(2)).exp();
+            let band = (-((v + 0.14 * (cloud - 0.5)) / 0.19).powi(2)).exp();
             let dust = smooth(0.5, 0.68, fbm(u * 6.0 + 3.0, v * 9.0, 181, 4));
             let g = band * (0.3 + 0.8 * cloud) * (1.0 - 0.75 * dust * band);
             c = add(
                 c,
-                scale(mix(aura, rgb(look.tint), 0.3 + 0.3 * cloud), g * 0.42),
+                scale(mix(aura, rgb(look.tint), 0.3 + 0.3 * cloud), g * 0.48),
             );
             let cell = 0.0065;
             let (ix, iy) = ((px / cell).floor() as i64, (y / cell).floor() as i64);
-            if hash(ix, iy, 191) < 0.016 + 0.05 * band {
+            if hash(ix, iy, 191) < 0.007 + 0.024 * band {
                 let b = 0.3 + 0.7 * hash(ix, iy, 192).powi(3);
                 c = add(c, scale(mix(WHITE, aura, 0.25), b));
             }
             // A crescent moon, low on the right, lit from the right.
-            let (mx, my) = (px - (aspect - 0.24), y - 0.74);
+            let (mx, my) = (px - (aspect - 0.24f32.min(aspect * 0.32)), y - 0.74);
             let md = (mx * mx + my * my).sqrt();
             let rm = 0.072;
             let (sx, sy) = (mx + 0.03, my + 0.012);
@@ -621,21 +701,15 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             )
         }
         Scene::Ripples => {
-            let px = x * aspect;
-            let ring = |cx: f32, cy: f32, k: f32| {
-                let d = ((px - cx).powi(2) + (y - cy).powi(2)).sqrt();
-                (0.5 + 0.5 * (d * k).cos()) * (-d / 0.55).exp()
-            };
-            let w = ring(aspect * 0.86, 1.08, 70.0) + ring(aspect * 1.08, 0.6, 77.0);
-            let t = (w * 0.8).clamp(0.0, 1.0);
-            grad(
-                &[
-                    (0.0, scale(deep, 0.7)),
-                    (0.5, mix(deep, hot, 0.22)),
-                    (1.0, mix(deep, hot, 0.75)),
-                ],
-                t * t,
-            )
+            // Quiet ellipses. A single grazing highlight travels across
+            // each crest, with the last rings dissolving into the sky.
+            let dx = (x - 0.69) * aspect;
+            let dy = (y - 0.69) * 2.65;
+            let radius = dx.hypot(dy);
+            let crest = (0.5 + 0.5 * (radius * 36.).cos()).powi(5);
+            let reflection = (dy.abs() / radius.max(0.001)).powi(3);
+            let light = (0.18 + 0.82 * reflection) * (-radius * 1.95).exp();
+            mix(deep, hot, light * (0.21 + 0.79 * crest))
         }
         Scene::Ink => {
             // Painted as light on dark; on paper the light becomes ink.
@@ -661,13 +735,13 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
                     a = a * (0.3 + 0.7 * wash) + (1.0 - a) * wash;
                 }
             }
-            let (sx, sy) = (px - (aspect - 0.5), y - 0.34);
-            let sun = (1.0 - smooth(0.054, 0.06, (sx * sx + sy * sy).sqrt())) * (1.0 - a);
+            let (sx, sy) = (px - (aspect - 0.5f32.min(aspect * 0.33)), y - 0.29);
+            let sun = (1.0 - smooth(0.058, 0.062, (sx * sx + sy * sy).sqrt())) * (1.0 - a);
             if let Some(paper) = look.paper {
                 // Slate ink straight onto the paper, and a vermilion-ish sun
                 // in the accent (this scene skips `ink`).
                 let paper = rgb(paper);
-                let wash = mix(paper, mix(deep, sky, 0.35), a * 0.8);
+                let wash = mix(paper, mix(deep, sky, 0.35), a * 0.82);
                 return mix(wash, mix(glow, paper, 0.1), sun * 0.9);
             }
             let hue = mix(sky, WHITE, 0.85);
@@ -682,7 +756,7 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             let sp = 0.075;
             let k = (r / sp).round();
             let on = smooth(0.42, 0.5, fbm(ang * 6.0, k * 1.7, 211, 3));
-            let rings = (-((r - k * sp) / 0.0022).powi(2)).exp() * on * (-r / 0.9).exp();
+            let rings = (-((r - k * sp) / 0.0031).powi(2)).exp() * on * (-r / 0.9).exp();
             let base = grad(
                 &[(0.0, scale(deep, 0.7)), (1.0, mix(deep, sky, 0.5))],
                 1.0 - r * 0.8,
@@ -698,10 +772,11 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
             add(c, scale(mix(glow, hot, 0.4), trace * 0.9))
         }
         Scene::Drift => {
-            let (u, v) = rot(0.18);
+            let (u, v) = rot(-0.28);
+            let v = v - 0.092 * (u * 3.2).sin() - 0.1;
             let w = fbm(u * 1.2, v * 1.2, 91, 4);
-            let s = fbm(u * 1.6 + w, v * 16.0 + w * 3.0, 101, 6);
-            let t = ((s - 0.42) * 2.4).clamp(0.0, 1.0) * (-((v + 0.05) / 0.28).powi(2)).exp();
+            let s = fbm(u * 1.6 + w, v * 13.0 + w * 4.0, 101, 6);
+            let t = ((s - 0.395) * 2.34).clamp(0.0, 1.0) * (-((v + 0.05) / 0.28).powi(2)).exp();
             grad(
                 &[
                     (0.0, scale(deep, 0.7)),
@@ -716,16 +791,64 @@ fn shade(look: &Look, x: f32, y: f32, aspect: f32) -> Rgb {
     }
 }
 
-/// Saturn, in height-normalised space: the planet's centre measured from
-/// the right edge and the top, its radius, the rings' tilt, how flat they
-/// look, and their inner and outer edge in planet radii.
-const SAT_C: (f32, f32) = (0.3, 0.98);
-const SAT_R: f32 = 0.4;
-const SAT_TILT: f32 = 0.36;
+/// Window-height units. Orbit crops the planet at the foot of the
+/// screen. Saturn shows the complete ring system on a rising diagonal.
+fn planet_frame(scene: Scene, aspect: f32) -> (f32, f32, f32, f32) {
+    if scene == Scene::Orbit {
+        let r = (aspect * 0.209).min(0.245);
+        (aspect - (aspect * 0.5).min(2.23 * r), 0.595, r, -0.41)
+    } else {
+        let r = (aspect * 0.27).min(0.32);
+        (aspect - r * 1.24, 0.765, r, 0.36)
+    }
+}
 const SAT_FLAT: f32 = 0.24;
 const SAT_RINGS: (f32, f32) = (1.3, 2.2);
 /// The Orbit ring scene's orbit, in planet radii along its long axis.
 const ORBIT_A: f32 = 2.6;
+
+const GLINT_ANGLE: f32 = 2.3;
+
+fn ring_point(angle: f32, tilt: f32) -> (f32, f32) {
+    let (v, u) = angle.sin_cos();
+    let (u, v) = (u * ORBIT_A, v * (ORBIT_A * SAT_FLAT));
+    let (s, c) = tilt.sin_cos();
+    (u * c - v * s, u * s + v * c)
+}
+
+const CRATERS: [(f32, f32, f32); 11] = [
+    (-0.58, -0.30, 0.115),
+    (-0.74, 0.18, 0.054),
+    (-0.40, -0.64, 0.095),
+    (-0.55, 0.46, 0.108),
+    (-0.82, -0.12, 0.06),
+    (-0.31, 0.12, 0.071),
+    (-0.19, -0.38, 0.08),
+    (-0.51, 0.24, 0.044),
+    (0.06, -0.78, 0.108),
+    (-0.25, -0.74, 0.047),
+    (-0.61, -0.02, 0.056),
+];
+
+fn moon_frame(aspect: f32) -> (f32, f32, f32) {
+    (aspect * 0.735, 0.63, (aspect * 0.25).min(0.36))
+}
+
+pub fn eclipse_frame(aspect: f32) -> (f32, f32, f32) {
+    (aspect * 0.71, 0.59, (aspect * 0.19).min(0.25))
+}
+pub const ECLIPSE_BEAD: f32 = -2.3;
+
+fn comet_frame(aspect: f32) -> (f32, f32, f32, f32, f32) {
+    let k = (aspect * 0.25).clamp(0.045, 0.20);
+    let hx = aspect * if aspect < 0.12 { 0.5 } else { 0.64 };
+    let hy = 0.80;
+    (hx, hy, k, -aspect * 0.12 - hx, 0.04 - hy)
+}
+
+fn tail_bend(k: f32, t: f32) -> f32 {
+    0.55 * k * t.clamp(0., 1.).powi(2)
+}
 
 /// How much ring there is at `r` planet radii: a faint inner ring, a
 /// bright broad one, a dark gap, then the outer ring, all finely banded.
@@ -743,7 +866,7 @@ fn ring_density(r: f32) -> f32 {
     } else {
         0.6
     };
-    let bands = 0.7 + 0.3 * fbm(r * 38.0, 0.5, 241, 3);
+    let bands = 0.56 + 0.4 * fbm(r * 38.0, 0.5, 241, 3) + 0.15 * (r * 126.).sin();
     base * bands * smooth(0.0, 0.03, t) * smooth(1.0, 0.97, t)
 }
 
@@ -755,11 +878,12 @@ fn saturn_dot(look: &Look, x: f32, y: f32, aspect: f32, th: f32) -> Rgb {
     let glow = rgb(look.glow);
     let hot = rgb(look.hot);
     let (px, py) = (x * aspect, y);
-    let (dx, dy) = ((px - (aspect - SAT_C.0)) / SAT_R, (py - SAT_C.1) / SAT_R);
+    let (cx, cy, radius, tilt) = planet_frame(look.scene, aspect);
+    let (dx, dy) = ((px - cx) / radius, (py - cy) / radius);
     let r2 = dx * dx + dy * dy;
     let in_planet = r2 < 1.0;
     // The rings' own plane: u along them, v across (positive is the near side).
-    let (s, c) = SAT_TILT.sin_cos();
+    let (s, c) = tilt.sin_cos();
     let (u, v) = (dx * c + dy * s, -dx * s + dy * c);
     let ring_r = (u * u + (v / SAT_FLAT).powi(2)).sqrt();
     let visible = !in_planet || v > 0.0;
@@ -773,21 +897,15 @@ fn saturn_dot(look: &Look, x: f32, y: f32, aspect: f32, th: f32) -> Rgb {
     let (oa, ob) = (ORBIT_A, ORBIT_A * SAT_FLAT);
     let e = ((u / oa).powi(2) + (v / ob).powi(2)).sqrt().max(1e-4);
     let gn = ((u / (oa * oa)).powi(2) + (v / (ob * ob)).powi(2)).sqrt() / e;
-    let line_d = (e - 1.0).abs() / gn.max(1e-4) * SAT_R;
-    let on_orbit = orbit && visible && line_d < 0.0032;
-    // Its glint rides the near side, out in open space on the left.
-    let (gu, gv) = (oa * 2.3f32.cos(), ob * 2.3f32.sin());
-    let (gx, gy) = (gu * c - gv * s, gu * s + gv * c);
-    let gd = ((dx - gx).powi(2) + (dy - gy).powi(2)).sqrt() * SAT_R;
-    let core = if orbit {
-        (-(gd / 0.008).powi(2)).exp()
+    let line_d = (e - 1.0).abs() / gn.max(1e-4) * radius;
+    let on_orbit = orbit && visible && line_d < 0.0031;
+    // Fine debris follows two confocal lanes. Hide the back half behind the globe.
+    let dust = if orbit && visible {
+        let lane = (-((ring_r - 2.39) / 0.042).powi(2)).exp();
+        let veil = (-((ring_r - 2.68) / 0.145).powi(2)).exp();
+        (0.22 * lane + 0.12 * veil) * (0.72 + 0.28 * (u * 17. + v * 8.).sin())
     } else {
-        0.0
-    };
-    let bloom = if orbit {
-        (-(gd / 0.045).powi(2)).exp()
-    } else {
-        0.0
+        0.
     };
     // Sunlight from the upper right; the planet's bands follow the rings.
     let l = [0.62f32, -0.6, 0.5];
@@ -795,49 +913,66 @@ fn saturn_dot(look: &Look, x: f32, y: f32, aspect: f32, th: f32) -> Rgb {
     let planet = if in_planet {
         let z = (1.0 - r2).max(0.0).sqrt();
         let lam = ((dx * l[0] + dy * l[1] + z * l[2]) / ln).max(0.0);
-        let bands = 0.86 + 0.14 * (v * 13.0 + 2.0 * fbm(u * 2.0, v * 7.0, 251, 3)).sin();
+        // Project the latitudes around the visible hemisphere.
+        let lat = v * (1.0 - SAT_FLAT * SAT_FLAT).sqrt() - z * SAT_FLAT;
+        let eddy = fbm(u * 3.0, lat * 14., 251, 3);
+        let belt = lat + 0.042 * eddy;
+        let bands = 0.79
+            + 0.13 * (belt * 17.).sin()
+            + 0.075 * (belt * 55. + eddy).sin()
+            + 0.05 * (belt * 104.).cos();
         // The rings' shadow: a thin dark band just above the near ring.
         let shade = if orbit {
             1.0
         } else {
             1.0 - 0.6 * (-((v + 0.16) / 0.035).powi(2)).exp()
         };
-        (lam.powf(1.3) * bands * shade).min(1.0)
+        (lam.powf(1.12) * bands * shade + 0.58 * (1. - z).powi(4) * (0.25 + 0.75 * lam)).min(1.)
     } else {
         0.0
     };
     // A few faint stars, away from the planet.
     let cell = 0.007;
     let (ix, iy) = ((px / cell).floor() as i64, (py / cell).floor() as i64);
-    let star = if !in_planet && ring == 0.0 && hash(ix, iy, 261) < 0.004 {
+    let star = if !in_planet && ring == 0.0 && hash(ix, iy, 261) < 0.0028 {
         0.25 + 0.35 * hash(ix, iy, 262)
     } else {
         0.0
     };
-    if let Some(paper) = look.paper {
+    let base = if let Some(paper) = look.paper {
         // An etching: ink dots in the planet's shadow, copper rings.
         let paper = rgb(paper);
-        let ink = mix(deep, paper, 0.42);
+        let ink = mix(mix(deep, glow, 0.25), paper, 0.34);
         let mut col = paper;
         if in_planet && 0.05 + 0.72 * (1.0 - planet) > th {
             col = ink;
         }
+        if dust > th {
+            col = mix(paper, glow, 0.4);
+        }
         if ring * 0.75 > th || on_orbit {
             col = mix(glow, paper, 0.15);
         }
-        if core + 0.5 * bloom > th.max(0.05) {
-            col = mix(glow, paper, 0.3 * (1.0 - core));
-        }
         col
     } else {
-        let mut col = scale(deep, 0.85);
+        // A cold umbra against a copper sun. Let the sky approach the
+        // limb gradually, then draw a hairline of scattered light.
+        let halo = (-(r2 - 1.).max(0.) * 1.75).exp();
+        let sunlight = (0.48 + 0.35 * dx - 0.33 * dy).clamp(0., 1.);
+        let mut col = mix(deep, rgb(look.sky), 0.42 * halo);
+        col = mix(col, glow, halo * sunlight * 0.12);
         if in_planet {
-            col = mix(deep, glow, 0.035);
+            col = mix(deep, rgb(look.sky), 0.26 * (1. - planet));
             if planet > th {
-                col = mix(glow, hot, ((planet - 0.8) / 0.2).clamp(0.0, 1.0) * 0.55);
+                col = scale(
+                    mix(glow, hot, smooth(0.48, 0.97, planet) * 0.9),
+                    0.68 + 0.32 * planet,
+                );
             }
         }
-        // Rings catch the light evenly, a paler tone than the planet.
+        if (r2 - 1.).abs() < 0.024 && sunlight > 0.18 {
+            col = mix(col, hot, 0.48 * sunlight);
+        }
         if ring * 0.8 > th {
             col = mix(hot, glow, 0.45);
         } else if ring > 0.0 && in_planet {
@@ -846,16 +981,93 @@ fn saturn_dot(look: &Look, x: f32, y: f32, aspect: f32, th: f32) -> Rgb {
         if star > th {
             col = scale(mix(hot, WHITE, 0.3), 0.38);
         }
+        if !in_planet && r2 < 1.28 {
+            let halo = (-(r2 - 1.) * 15.).exp() * (0.2 + 0.8 * (dx * 0.62 - dy * 0.6).max(0.));
+            if halo > th {
+                col = mix(deep, glow, 0.24 + 0.46 * halo);
+            }
+        }
+        if dust > th {
+            col = mix(deep, hot, 0.35 + 0.4 * dust);
+        }
         if on_orbit {
             // Bright on the near side, fading where it swings behind.
             col = if v > 0.0 { hot } else { mix(glow, deep, 0.55) };
         }
-        // The glint, printed in dots like the rest: a white core in a warm bloom.
-        if core + 0.6 * bloom > th.max(0.05) {
-            col = mix(mix(glow, hot, 0.6), WHITE, core.min(1.0) * 0.8);
-        }
         col
+    };
+    if !orbit || look.moving_ring {
+        return base;
     }
+    let (gx, gy) = ring_point(GLINT_ANGLE, tilt);
+    let (colour, alpha) = glint(look, dx - gx, dy - gy, radius, th);
+    if alpha == 1. {
+        colour
+    } else {
+        mix(base, colour, alpha)
+    }
+}
+
+/// The print and the moving light use exactly the same optical profile.
+fn glint(look: &Look, dx: f32, dy: f32, radius: f32, th: f32) -> (Rgb, f32) {
+    let gd = (dx.powi(2) + dy.powi(2)).sqrt() * radius;
+    let core = (-(gd / 0.008).powi(2)).exp();
+    let bloom = (-(gd / 0.045).powi(2)).exp();
+    let glow = rgb(look.glow);
+    if let Some(paper) = look.paper {
+        let a = if core + 0.5 * bloom > th.max(0.05) {
+            1.
+        } else {
+            0.
+        };
+        return (mix(glow, rgb(paper), 0.3 * (1. - core)), a);
+    }
+    let hot = rgb(look.hot);
+    if core + 0.6 * bloom > th.max(0.05) {
+        return (mix(mix(glow, hot, 0.6), WHITE, core.min(1.) * 0.8), 1.);
+    }
+    let (a, b) = (dx.abs() * radius, dy.abs() * radius);
+    let spike = (-(a.min(b) * 320. + a.max(b) * 19.)).exp();
+    if spike > th.max(0.08) {
+        (mix(hot, WHITE, 0.7), 1.)
+    } else {
+        (hot, 0.24 * bloom)
+    }
+}
+
+const GLINT_WIDTH: f32 = 0.27;
+fn glint_texture(look: &Look, height: u32) -> (u32, Vec<u8>) {
+    // At most 351 x 351 BGRA, built on the same worker as the base.
+    let cells = (((height as f32 * GLINT_WIDTH / CELL as f32).round() as u32) | 1).clamp(9, 117);
+    let n = cells * CELL;
+    let mut buf = vec![0; (n * n * 4) as usize];
+    let offset = |i: u32| (i as f32 - (cells / 2) as f32) * GLINT_WIDTH / cells as f32;
+    for y in 0..cells {
+        for x in 0..cells {
+            let (q, a) = glint(look, offset(x), offset(y), 1., threshold(x, y) + 0.5);
+            if a < 1. / 255. {
+                continue;
+            }
+            for j in 0..CELL {
+                for i in 0..CELL {
+                    let k = (((y * CELL + j) * n + x * CELL + i) * 4) as usize;
+                    let v = if i + 1 == CELL || j + 1 == CELL {
+                        look.paper
+                            .map_or_else(|| scale(q, 0.6), |p| mix(rgb(p), q, 0.6))
+                    } else {
+                        q
+                    };
+                    buf[k..k + 4].copy_from_slice(&[
+                        (v[2] * 255.) as u8,
+                        (v[1] * 255.) as u8,
+                        (v[0] * 255.) as u8,
+                        (a * 255.) as u8,
+                    ]);
+                }
+            }
+        }
+    }
+    (n, buf)
 }
 
 /// Moon's scene, printed dot by dot as Saturn is: a crescent lit from the
@@ -868,9 +1080,9 @@ fn moon_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
     let glow = rgb(look.glow);
     let hot = rgb(look.hot);
     let paper = look.paper.map(rgb);
-    let radius = (aspect * 0.25).min(0.36);
+    let (mx, my, radius) = moon_frame(aspect);
     let (px, py) = (x * aspect, y);
-    let (dx, dy) = ((px - 0.77 * aspect) / radius, (py - 0.70) / radius);
+    let (dx, dy) = ((px - mx) / radius, (py - my) / radius);
     let r2 = dx * dx + dy * dy;
     let in_disc = r2 < 1.0;
     // Sunlight from the left and a little behind: a crescent that faces the
@@ -884,7 +1096,7 @@ fn moon_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
     // A few faint stars, everywhere but on the moon.
     let cell = 0.007;
     let (ix, iy) = ((px / cell).floor() as i64, (py / cell).floor() as i64);
-    let star = if !in_disc && hash(ix, iy, 417) < 0.004 {
+    let star = if !in_disc && hash(ix, iy, 417) < 0.0028 {
         0.25 + 0.35 * hash(ix, iy, 418)
     } else {
         0.0
@@ -909,29 +1121,28 @@ fn moon_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
         let z = (1.0 - r2).sqrt();
         let lam = (dx * sun[0] + dy * sun[1] + z * sun[2]).max(0.0);
         let terrain = fbm(dx * 4.3 + 2.0, dy * 4.3, 419, 4);
-        let mut albedo = 0.80 + 0.18 * terrain;
+        // Project two scales of broken highland ridges onto the sphere.
+        // The line of sunset cuts through that relief instead of a flat mask.
+        let stone = fbm(dx * 19. + z * 5., dy * 19. - z * 3., 431, 4);
+        let lam = (lam + smooth(0., 0.12, lam) * (stone - 0.5) * 0.13).max(0.);
+        let mut albedo = 0.64 + 0.44 * terrain + 0.15 * (stone - 0.5);
         // Seas: broad darker plains, as the real moon's maria.
         let sea = smooth(0.50, 0.62, fbm(dx * 1.6 + 5.0, dy * 1.6 - 1.0, 433, 3));
-        albedo -= 0.30 * sea;
-        for (cx, cy, size) in [
-            (-0.58, -0.30, 0.16),
-            (-0.74, 0.18, 0.11),
-            (-0.40, -0.64, 0.095),
-            (-0.55, 0.46, 0.075),
-            (-0.82, -0.12, 0.06),
-        ] {
+        albedo -= 0.37 * sea;
+        for (cx, cy, size) in CRATERS {
             let cu = (dx - cx) / (size * 0.80);
             let cv = (dy - cy) / size;
-            let d = (cu * cu + cv * cv).sqrt();
+            let d = (cu * cu + cv * cv).sqrt() + (stone - 0.5) * 0.18;
             let basin = smooth(1.0, 0.56, d);
             let rim = smooth(0.72, 0.96, d) * smooth(1.17, 0.98, d);
             // The rim facing the sun catches it.
-            let catch = (cu * sun[0] + cv * sun[1]).max(0.0);
-            albedo += rim * (0.06 + 0.26 * catch) - 0.36 * basin;
+            let facing = cu * sun[0] + cv * sun[1];
+            let wall = smooth(0.35, 0.85, d) * smooth(1., 0.84, d);
+            albedo += rim * (0.18 + 0.58 * facing) - 0.42 * basin - 0.48 * wall * facing;
         }
         (
             (lam.powf(0.9) * albedo * 1.15).min(1.0),
-            0.06 * z, // earthshine on the night side
+            0.19 * z * albedo, // earthshine on the night side
         )
     } else {
         (0.0, 0.0)
@@ -946,11 +1157,11 @@ fn moon_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
         let ink = mix(glow, deep, 0.35);
         let mut col = paper;
         if in_disc {
-            if night * 0.7 > threshold.max(0.02) {
+            if night + 0.32 * smooth(0.88, 1., rr) > threshold.max(0.02) {
                 col = mix(paper, ink, 0.22);
             }
             if lit > threshold {
-                col = mix(paper, ink, 0.30 + 0.45 * smooth(0.0, 0.9, lit));
+                col = mix(paper, ink, 0.38 + 0.52 * smooth(0.0, 0.9, lit));
             }
         }
         if star > threshold.max(0.05) {
@@ -958,16 +1169,22 @@ fn moon_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
         }
         return col;
     }
-    let mut col = scale(deep, 0.85);
+    let phase = (0.46 + 0.45 * (-dx - 0.4 * dy)).clamp(0., 1.);
+    let veil = (-(rr - 1.).max(0.) * 3.2).exp();
+    let mut col = mix(deep, rgb(look.sky), 0.58 * veil);
+    col = mix(col, glow, 0.115 * phase * veil);
     if in_disc {
         // The night side: a faint disc, as Saturn's is.
-        col = mix(deep, glow, 0.035);
+        col = mix(deep, rgb(look.sky), 0.15 + 0.45 * rr.powi(4));
         if night > threshold {
-            col = mix(deep, glow, 0.16);
+            col = mix(deep, glow, 0.22);
         }
         if lit > threshold {
             let tone = smooth(0.0, 0.9, lit);
-            col = scale(mix(glow, hot, (lit * 0.7).min(1.0)), 0.45 + 0.55 * tone);
+            col = scale(mix(glow, hot, (lit * 0.7).min(1.0)), 0.59 + 0.41 * tone);
+        }
+        if rr > 0.986 {
+            col = mix(col, hot, 0.04 + 0.47 * phase);
         }
     } else if halo > threshold.max(0.05) {
         col = mix(glow, deep, 0.55);
@@ -991,11 +1208,7 @@ fn comet_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
     let paper = look.paper.map(rgb);
     let (px, py) = (x * aspect, y);
     // The coma's radius; everything else is measured by it.
-    let k = (aspect * 0.25).clamp(0.045, 0.20);
-    let hx = aspect * if aspect < 0.12 { 0.5 } else { 0.64 };
-    let hy = 0.80;
-    let (tx, ty) = (-aspect * 0.12, 0.04);
-    let (vx, vy) = (tx - hx, ty - hy);
+    let (hx, hy, k, vx, vy) = comet_frame(aspect);
     let len = (vx * vx + vy * vy).sqrt().max(1e-4);
     let (ux, uy) = (vx / len, vy / len);
     let (rx, ry) = (px - hx, py - hy);
@@ -1011,15 +1224,17 @@ fn comet_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
 
     // Dust: widening as it goes, bent aside, combed into filaments.
     let width = k * (0.34 + 0.62 * t.clamp(0.0, 1.0).powf(0.7));
-    let bent = d - 0.55 * k * t.clamp(0.0, 1.0).powi(2);
+    let bent = d - tail_bend(k, t);
     let body = (-(bent / width).powi(2)).exp();
-    let comb = fbm(bent / (k * 0.16), s * 2.4, 523, 4);
+    let strand = bent / (k * (0.08 + 0.10 * t.max(0.))) + 0.38 * (s * 11.).sin();
+    let comb = fbm(strand, s * 2.4, 523, 4);
     let wisps = fbm(bent / (k * 0.5) + 7.0, s * 7.0, 541, 4);
-    let dust = floor(body * on_tail.powf(1.25) * (0.18 + 1.05 * comb) * (0.55 + 0.75 * wisps));
+    let stream = smooth(0.44, 0.75, comb);
+    let dust = floor(body * on_tail.powf(1.12) * (0.16 + 1.28 * stream) * (0.52 + 0.86 * wisps));
 
     // Ion: thin, straight and cooler, on the other side.
-    let ion_d = d + 0.30 * k * smooth(0.0, 0.35, t);
-    let ion_w = k * (0.05 + 0.10 * t.clamp(0.0, 1.0));
+    let ion_d = d + k * (0.43 + 0.045 * (s * 18.).sin()) * smooth(0.0, 0.35, t);
+    let ion_w = k * (0.043 + 0.066 * t.clamp(0.0, 1.0));
     let ion = floor((-(ion_d / ion_w).powi(2)).exp() * on_tail.powf(0.9) * 0.85);
 
     // The head: a soft coma, a lit shell ahead of it, a hot core, and the
@@ -1030,10 +1245,10 @@ fn comet_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
     );
     let core = (-(r / (k * 0.20)).powi(2)).exp();
     let fine = (k * 0.030).max(0.0024);
-    let reach = k * 0.55;
+    let reach = k * 0.82;
     let spike = |a: f32, b: f32| (-(a.abs() / fine)).exp() * (-(b.abs() / reach)).exp();
     let glint = (spike(rx, ry) + spike(ry, rx)).min(1.0);
-    let head = floor((core + 0.85 * glint).min(1.0));
+    let head = floor((core + 1.24 * glint).min(1.0));
 
     // Sparks shed into the tail, and stars in the open sky.
     let cell = 0.007;
@@ -1046,7 +1261,7 @@ fn comet_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
         0.0
     };
     let open = near < 0.10 && r > k * 1.3;
-    let star = if open && hash(ix, iy, 517) < 0.0045 {
+    let star = if open && hash(ix, iy, 517) < 0.003 {
         0.25 + 0.40 * hash(ix, iy, 518)
     } else {
         0.0
@@ -1074,13 +1289,18 @@ fn comet_dot(look: &Look, x: f32, y: f32, aspect: f32, threshold: f32) -> Rgb {
         }
         return col;
     }
-    let mut col = scale(deep, 0.85);
+    // The dust fan reflects warmer light. The ion wake has a
+    // narrower, bluer edge.
+    let wake = (-((bent / width) * 0.45).powi(2)).exp() * on_tail;
+    let halo = (-r / (k * 0.95)).exp();
+    let mut col = mix(deep, rgb(look.tint), 0.078 * wake);
+    col = mix(col, glow, 0.21 * halo + 0.10 * body * on_tail);
     if light > threshold.max(0.03) {
         let tone = smooth(0.0, 0.9, light);
-        col = scale(mix(glow, hot, (light * 0.5).min(1.0)), 0.38 + 0.62 * tone);
+        col = scale(mix(glow, hot, (light * 0.5).min(1.0)), 0.51 + 0.49 * tone);
     }
     if ion > threshold.max(0.05) {
-        col = scale(mix(rim, hot, 0.35), 0.42 + 0.5 * ion);
+        col = scale(mix(rgb(look.aura), hot, 0.35), 0.42 + 0.5 * ion);
     }
     if spark > threshold.max(0.05) {
         col = scale(mix(hot, WHITE, 0.25), 0.35 + 0.5 * spark);
@@ -1124,6 +1344,18 @@ const BAYER: [[u8; 8]; 8] = [
 const CELL: u32 = 3;
 const LEVELS: f32 = 5.0;
 
+fn threshold(cx: u32, cy: u32) -> f32 {
+    // A small, stable threshold perturbation breaks the
+    // repeated 8-cell lattice in faint atmospheric tones.
+    let rank = BAYER[(cy % 8) as usize][(cx % 8) as usize] as f32;
+    let noise = hash(cx as i64, cy as i64, 897);
+    let dither = (rank + 0.5) / 64.;
+    // Reflect the extremes rather than wrapping specks of white into
+    // a dark sky (or black into a light wash).
+    let perturbed = dither + (noise - 0.5) * 0.16;
+    0.5 - (1. - perturbed.abs()).abs()
+}
+
 /// A slice of the window-sized scene as BGRA pixels: one sample per dot,
 /// snapped to a few levels through an 8×8 Bayer matrix, with a dim gutter
 /// between dots. Dots sit on the window's grid, so neighbouring panes line up.
@@ -1132,65 +1364,68 @@ pub fn render(look: Look, slice: Slice) -> Vec<u8> {
     let (x0, y0) = slice.origin;
     let (w, h) = slice.size;
     let mut out = vec![0u8; (w * h * 4) as usize];
+    let cell = if look.scene == PARALLAX { 1 } else { CELL };
     let aspect = ww / wh;
-    let moon_paper = look
-        .paper
-        .filter(|_| matches!(look.scene, Scene::Moon | Scene::Comet | Scene::Own(_)))
-        .map(rgb);
-    let mut last: Option<((u32, u32), Rgb)> = None;
-    for py in 0..h {
-        for px in 0..w {
-            let (gx, gy) = (x0 + px, y0 + py);
-            let cell = (gx / CELL, gy / CELL);
-            let q = match last {
-                Some((c, q)) if c == cell => q,
-                _ => {
-                    let x = (cell.0 as f32 + 0.5) * CELL as f32 / ww;
-                    let y = (cell.1 as f32 + 0.5) * CELL as f32 / wh;
-                    let th =
-                        BAYER[(cell.1 % 8) as usize][(cell.0 % 8) as usize] as f32 / 64.0 - 0.5;
-                    // Saturn prints each dot itself, on or off.
-                    let q = if look.scene == Scene::Moon {
-                        moon_dot(&look, x, y, aspect, th + 0.5)
-                    } else if look.scene == Scene::Comet {
-                        comet_dot(&look, x, y, aspect, th + 0.5)
-                    } else if let Scene::Own(own) = look.scene {
-                        (own.dot)(&look, x, y, aspect, th + 0.5)
-                    } else if matches!(look.scene, Scene::Orbit | Scene::Ring) {
-                        saturn_dot(&look, x, y, aspect, th + 0.5).map(|v| v.clamp(0.0, 1.0))
-                    } else {
-                        let c = shade(&look, x, y, aspect);
-                        // Ink wash paints its own paper.
-                        let c = if look.scene == Scene::Ink {
-                            c
-                        } else {
-                            ink(&look, c)
-                        };
-                        c.map(|v| {
-                            ((v.clamp(0.0, 1.0) * (LEVELS - 1.0) + 0.5 + th * 0.95).floor()
-                                / (LEVELS - 1.0))
-                                .clamp(0.0, 1.0)
-                        })
-                    };
-                    last = Some((cell, q));
-                    q
-                }
-            };
-            let gutter = if gx % CELL == CELL - 1 || gy % CELL == CELL - 1 {
-                0.6
+    let paper = look.paper.map(rgb);
+    // Evaluate even partially covered cells exactly once, irrespective of
+    // how the window was split. The gutter is anchored to the global grid.
+    if w == 0 || h == 0 {
+        return out;
+    }
+    for cy in y0 / cell..=(y0 + h - 1) / cell {
+        for cx in x0 / cell..=(x0 + w - 1) / cell {
+            let x = (cx as f32 + 0.5) * cell as f32 / ww;
+            let y = (cy as f32 + 0.5) * cell as f32 / wh;
+            let th = threshold(cx, cy);
+            // Saturn prints each dot itself, on or off.
+            let q = if look.scene == Scene::Moon {
+                moon_dot(&look, x, y, aspect, th + 0.5)
+            } else if look.scene == Scene::Comet {
+                comet_dot(&look, x, y, aspect, th + 0.5)
+            } else if let Scene::Own(own) = look.scene {
+                (own.dot)(&look, x, y, aspect, th + 0.5)
+            } else if matches!(look.scene, Scene::Orbit | Scene::Ring) {
+                saturn_dot(&look, x, y, aspect, th + 0.5).map(|v| v.clamp(0.0, 1.0))
             } else {
-                1.0
+                let c = shade(&look, x, y, aspect);
+                // Ink wash paints its own paper.
+                let c = if look.scene == Scene::Ink {
+                    c
+                } else {
+                    ink(&look, c)
+                };
+                c.map(|v| {
+                    let print = ((v.clamp(0.0, 1.0) * (LEVELS - 1.0) + 0.5 + th * 0.95).floor()
+                        / (LEVELS - 1.0))
+                        .clamp(0.0, 1.0);
+                    if look.scene == Scene::Ice {
+                        print
+                    } else {
+                        0.75 * print + 0.25 * v.clamp(0., 1.)
+                    }
+                })
             };
-            // The white of the lunar print stays clean between dots.
-            let q = match moon_paper {
-                Some(paper) => mix(paper, q, gutter),
-                None => scale(q, gutter),
+            let pack = |c: Rgb| {
+                [
+                    (c[2] * 255.) as u8,
+                    (c[1] * 255.) as u8,
+                    (c[0] * 255.) as u8,
+                    255,
+                ]
             };
-            let i = ((py * w + px) * 4) as usize;
-            out[i] = (q[2] * 255.0) as u8;
-            out[i + 1] = (q[1] * 255.0) as u8;
-            out[i + 2] = (q[0] * 255.0) as u8;
-            out[i + 3] = 255;
+            let solid = pack(q);
+            let gap = pack(match paper {
+                Some(p) => mix(p, q, 0.60),
+                None => scale(q, 0.60),
+            });
+            for gy in (cy * cell).max(y0)..((cy + 1) * cell).min(y0 + h) {
+                let row = (gy - y0) * w;
+                for gx in (cx * cell).max(x0)..((cx + 1) * cell).min(x0 + w) {
+                    let i = ((row + gx - x0) * 4) as usize;
+                    let gutter = cell > 1 && (gx % cell == cell - 1 || gy % cell == cell - 1);
+                    out[i..i + 4].copy_from_slice(if gutter { &gap } else { &solid });
+                }
+            }
         }
     }
     out
@@ -1218,8 +1453,36 @@ mod tests {
     }
 
     #[test]
+    fn unaligned_tiles_reproduce_the_full_print() {
+        let themes = [theme("Orbit"), theme("Moon Light")];
+        for t in &themes {
+            for scene in Scene::family().filter(|s| *s != PARALLAX) {
+                let look = Look::of(scene, t);
+                let frame = whole(71, 47);
+                let full = render(look, frame);
+                let tile = render(
+                    look,
+                    Slice {
+                        origin: (7, 11),
+                        size: (43, 28),
+                        ..frame
+                    },
+                );
+                for y in 0..28 {
+                    let offset = ((y + 11) * 71 + 7) * 4;
+                    assert_eq!(
+                        &tile[y * 172..(y + 1) * 172],
+                        &full[offset..offset + 172],
+                        "{scene:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn every_scene_fills_the_frame_with_light_and_dark() {
-        for scene in Scene::ALL {
+        for scene in Scene::ALL.into_iter().chain(plates::PLATES) {
             let px = render(copper_look(scene.name()), whole(64, 36));
             assert_eq!(px.len(), 64 * 36 * 4);
             assert!(px.chunks(4).all(|p| p[3] == 255));
@@ -1277,14 +1540,14 @@ mod tests {
         let a = Look::new("theme", &theme("Copper")).unwrap();
         let b = Look::new("theme", &theme("Glacier")).unwrap();
         assert_ne!(a, b);
-        assert_eq!(a.scene, Scene::Horizon);
+        assert_eq!(a.scene, plates::STORM);
         assert_eq!(Look::new("off", &theme("Copper")), None);
         assert_eq!(Look::new("nonsense", &theme("Copper")), None);
         let orbit = Look::new("theme", &theme("Orbit")).unwrap();
-        assert_eq!(orbit.scene, Scene::Ring);
+        assert_eq!(orbit.scene, plates::RINGS);
         for theme in univrs_core::theme::moon_themes() {
             let look = Look::new("theme", &theme).unwrap();
-            assert_eq!(look.scene, Scene::Moon);
+            assert_eq!(look.scene, plates::EARTHRISE);
             let pixels = render(look, whole(160, 100));
             assert_ne!(pixels, render(orbit, whole(160, 100)));
             assert!(pixels
@@ -1315,7 +1578,13 @@ mod preview {
         };
         let mut themes = univrs_core::theme::builtin();
         themes.extend(univrs_core::theme_import::popular());
-        let (w, h) = (960u32, 600u32);
+        // `BACKDROP_SIZE=46x1170` for a dock, or any other window.
+        let size = std::env::var("BACKDROP_SIZE").unwrap_or("960x600".into());
+        let (w, h) = size.split_once('x').unwrap();
+        let (w, h): (u32, u32) = (w.parse().unwrap(), h.parse().unwrap());
+        let light = std::env::var("BACKDROP_LIGHT")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok());
         let mut jobs: Vec<(String, Look)> = themes
             .iter()
             .filter_map(|t| Some((t.name.clone(), Look::new("theme", t)?)))
@@ -1324,7 +1593,7 @@ mod preview {
             jobs.push((format!("{} ring", t.name), Look::new("ring", t).unwrap()));
         }
         for (name, look) in jobs {
-            let px = render(
+            let mut px = render(
                 look,
                 Slice {
                     window: (w, h),
@@ -1332,6 +1601,26 @@ mod preview {
                     size: (w, h),
                 },
             );
+            // `BACKDROP_LIGHT=0.3`: with its moving light, that far round.
+            if let Some(phase) = light {
+                let (wf, hf) = (w as f32, h as f32);
+                motion::flecks(look.scene, wf / hf, phase, |x, y, d, a| {
+                    let side = (d * hf).round().max(1.);
+                    let (l, t) = ((x * hf - side / 2.).round(), (y * hf - side / 2.).round());
+                    for py in 0..side as i32 {
+                        for qx in 0..side as i32 {
+                            let (qx, py) = (l as i32 + qx, t as i32 + py);
+                            if qx < 0 || py < 0 || qx >= w as i32 || py >= h as i32 {
+                                continue;
+                            }
+                            let at = ((py as u32 * w + qx as u32) * 4) as usize;
+                            for c in &mut px[at..at + 3] {
+                                *c = (*c as f32 * (1. - a) + 255. * a) as u8;
+                            }
+                        }
+                    }
+                });
+            }
             let mut out = format!("P6\n{w} {h}\n255\n").into_bytes();
             for p in px.chunks(4) {
                 out.extend_from_slice(&[p[2], p[1], p[0]]);

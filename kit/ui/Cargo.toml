@@ -11,7 +11,7 @@ description = "The Univrs kit interface: palette, controls, icons, input, menus 
 gpui.workspace = true
 log.workspace = true
 univrs-core = { path = "../core" }
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
 unicode-segmentation = "1"
 
 [target.'cfg(windows)'.dependencies]

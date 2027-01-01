@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0 (2026-12-31)
+
+### New
+
+- New dithered backgrounds for every theme, each with a picture of its own. The earlier ones are still in Settings.
+- New icons, drawn from the new backgrounds and clear at every size.
+- One background spans the whole window, behind every pane, and Orbit's own can move: ice in the rings catches the sun. Motion is a setting, and only the window in front animates.
+- Follow Windows switches between the light and dark themes you choose.
+- A typeface setting for headings, and an accent picker with matched swatches.
+
+### Better
+
+- Dragging a selection past the top or bottom keeps scrolling, and the selected command block is highlighted.
+- Settings, menus, tabs and frame spacing are the same across the family of apps.
+- Text fields select, cut and scroll like the rest of Windows.
+- Labels stay readable on any accent you pick.
+- Large lists filter faster.
+
+### macOS
+
+This release is for Windows only. On a Mac, use [Orbit 0.4.0](https://github.com/giftedloser/orbit/releases/tag/v0.4.0).
+
 ## 0.4.2 (2026-12-11)
 
 - An icon that's on takes the theme's accent, with no shaded box behind it.

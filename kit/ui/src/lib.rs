@@ -246,6 +246,13 @@ pub fn switch(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
         .bg(if on { p.accent } else { p.panel_2 })
         .border_1()
         .border_color(if on { p.accent } else { p.line_strong })
+        .hover(|s| {
+            if on {
+                s.bg(p.accent_hover).border_color(p.accent_hover)
+            } else {
+                s.border_color(p.fg_dim)
+            }
+        })
         .cursor_pointer()
         .child(
             div()

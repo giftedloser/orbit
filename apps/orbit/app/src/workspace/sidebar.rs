@@ -55,7 +55,11 @@ pub fn dock(ws: &Workspace, window: &Window, cx: &App) -> Option<Dock> {
         return None;
     }
     let cards = a.pane_gap >= 0.5;
-    let margin = if cards { a.pane_gap + 2.0 } else { 8.0 };
+    let margin = if cards {
+        ui::chrome::Spacing::of(a.pane_gap).gap
+    } else {
+        8.0
+    };
     let cost = if cards { margin } else { 2.0 * margin };
     let sides = if cards { margin * 2.0 } else { 0.0 };
     let tabs = if a.tab_position == "left" {
@@ -102,11 +106,12 @@ fn rows(ws: &Workspace, panel: SidebarPanel, filter: &str, cx: &App) -> Vec<Row>
         SidebarPanel::Scripts => {
             let scripts = state.scripts.scripts.clone();
             if !filter.is_empty() {
+                let query = fuzzy::Query::new(filter);
                 let mut scored: Vec<(i32, Script)> = scripts
                     .into_iter()
                     .filter_map(|s| {
                         let hay = format!("{} {} {} {}", s.name, s.folder, s.description, s.body);
-                        fuzzy::score(filter, &hay).map(|(sc, _)| (sc, s))
+                        query.rank(&hay).map(|sc| (sc, s))
                     })
                     .collect();
                 scored.sort_by_key(|x| std::cmp::Reverse(x.0));
@@ -139,11 +144,12 @@ fn rows(ws: &Workspace, panel: SidebarPanel, filter: &str, cx: &App) -> Vec<Row>
             let mut hosts: Vec<Host> = state.hosts.hosts.clone();
             hosts.extend(state.ssh_hosts.iter().cloned());
             if !filter.is_empty() {
+                let query = fuzzy::Query::new(filter);
                 let mut scored: Vec<(i32, Host)> = hosts
                     .into_iter()
                     .filter_map(|h| {
                         let hay = format!("{} {} {} {}", h.name, h.host, h.group, h.user);
-                        fuzzy::score(filter, &hay).map(|(s, _)| (s, h))
+                        query.rank(&hay).map(|s| (s, h))
                     })
                     .collect();
                 scored.sort_by_key(|x| std::cmp::Reverse(x.0));
@@ -211,6 +217,8 @@ fn move_selection(ws: &mut Workspace, delta: isize, cx: &mut Context<Workspace>)
     }
     ws.library_sel = (ws.library_sel as isize + delta).rem_euclid(n as isize) as usize;
     if let Some(ix) = child_index(ws, panel, ws.library_sel, cx) {
+        // The first row brings its folder's heading back with it.
+        let ix = if ws.library_sel == 0 { 0 } else { ix };
         ws.library_scroll.scroll_to_item(ix);
     }
     cx.notify();
@@ -260,7 +268,7 @@ pub fn render(
     let a = cx.global::<AppState>().settings.appearance.clone();
     let overrides = cx.global::<AppState>().settings.keybindings.clone();
     let margin = if a.pane_gap >= 0.5 {
-        a.pane_gap + 2.0
+        ui::chrome::Spacing::of(a.pane_gap).gap
     } else {
         8.0
     };
@@ -607,7 +615,7 @@ fn row_shell(
         .gap(px(9.))
         .rounded(px(6.))
         .cursor_pointer()
-        .when(selected, |d| d.bg(p.panel_2))
+        .when(selected, |d| d.bg(p.accent_soft))
         .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
         .on_mouse_move(cx.listener(move |this, _, _, cx| {
             if this.library_sel != index {

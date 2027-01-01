@@ -2,7 +2,7 @@
 //! the scripts library and saved hosts. Views read it through
 //! `cx.global::<AppState>()`; any change calls `refresh_windows`.
 
-use gpui::{App, Global};
+use gpui::{App, Global, Window};
 use std::time::{Duration, Instant, SystemTime};
 use univrs_core::{
     hosts::{self, Host, HostBook},
@@ -42,6 +42,9 @@ pub struct AppState {
     pub recent_dirs: Vec<std::path::PathBuf>,
     morph: Option<Morph>,
     morph_running: bool,
+    /// Whether Windows is in dark mode, for Follow Windows. Until a window
+    /// reports it, assume the saved theme already matches.
+    dark: bool,
 }
 
 impl Global for AppState {}
@@ -76,6 +79,7 @@ impl AppState {
             .with_accent(settings.appearance.accent);
         let palette = Palette::from_theme(&theme, settings.appearance.background_opacity);
         crate::terminal::session::note_accent(theme.ui.accent);
+        let dark = !theme.light;
         Self {
             settings,
             themes,
@@ -91,6 +95,31 @@ impl AppState {
             recent_dirs: load_recent(),
             morph: None,
             morph_running: false,
+            dark,
+        }
+    }
+
+    /// Follow Windows: the light or dark theme for the system's mode.
+    fn follow_system(settings: &mut Settings, dark: bool) {
+        let a = &mut settings.appearance;
+        if a.follow_system {
+            a.theme = if dark { &a.dark_theme } else { &a.light_theme }.clone();
+        }
+    }
+
+    /// Note the window's light or dark mode, and switch themes when
+    /// following it.
+    pub fn system_appearance(window: &Window, cx: &mut App) {
+        let dark = matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        );
+        let state = cx.global_mut::<AppState>();
+        state.dark = dark;
+        let mut settings = state.settings.clone();
+        Self::follow_system(&mut settings, dark);
+        if settings.appearance.theme != state.settings.appearance.theme {
+            Self::apply_settings(cx, settings);
         }
     }
 
@@ -186,8 +215,9 @@ impl AppState {
 
     /// Replace settings (from the settings UI), persist and repaint.
     pub fn apply_settings(cx: &mut App, settings: Settings) {
-        let settings = settings.sanitized();
+        let mut settings = settings.sanitized();
         let state = cx.global_mut::<AppState>();
+        Self::follow_system(&mut settings, state.dark);
         state.settings = settings;
         state.rebuild_theme();
         if let Err(e) = state.settings.save() {
@@ -222,6 +252,8 @@ impl AppState {
             if let Some(e) = err {
                 state.problems.push(e);
             } else {
+                let mut settings = settings;
+                Self::follow_system(&mut settings, state.dark);
                 state.settings = settings;
             }
             state.themes = ThemeRegistry::load();

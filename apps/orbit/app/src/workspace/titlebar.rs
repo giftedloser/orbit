@@ -16,7 +16,7 @@ use gpui::{
 pub const TITLEBAR_H: f32 = 34.0;
 /// The tab column's width.
 pub const TAB_COLUMN_W: f32 = 190.0;
-const TAB_MIN_W: f32 = 100.0;
+use ui::chrome::{TAB_GAP, TAB_MIN_W};
 
 /// The buttons that can be hidden, in the order the bar shows them. herdr's
 /// has a setting of its own.
@@ -25,7 +25,7 @@ pub const BUTTONS: &[(&str, &str)] = &[
     ("hosts", "Hosts"),
     ("split", "Split"),
     ("broadcast", "Broadcast"),
-    ("palette", "Command Palette"),
+    ("palette", "Command palette"),
     ("settings", "Settings"),
     ("menu", "Menu"),
 ];
@@ -53,8 +53,6 @@ pub fn herdr_available(cx: &gpui::App) -> bool {
             .and_then(|h| h.state.as_ref())
             .is_some_and(|s| s.binary.is_some())
 }
-const TAB_GAP: f32 = 4.0;
-
 pub fn render(
     ws: &mut Workspace,
     window: &mut Window,
@@ -130,26 +128,26 @@ pub fn render(
         .min_w_0()
         .overflow_hidden()
         .gap(px(TAB_GAP));
-    if overflow {
-        tabs = tabs.child(tab_element(ws, ws.active, false, cx));
-    } else if !vertical_tabs {
-        for i in 0..ws.tabs.len() {
-            tabs = tabs.child(tab_element(ws, i, false, cx));
+    if !vertical_tabs {
+        let range = univrs_ui::chrome::visible_tabs(
+            ws.tabs.len(),
+            ws.active,
+            width - reserved,
+            TAB_MIN_W,
+            TAB_GAP,
+        );
+        for (i, parts) in ws
+            .tab_labels(cx)
+            .into_iter()
+            .enumerate()
+            .take(range.end)
+            .skip(range.start)
+        {
+            tabs = tabs.child(tab_element(ws, i, parts, false, cx));
         }
     }
-    let new_tab = div()
-        .id("new-tab")
-        .occlude()
-        .size(px(22.))
+    let new_tab = ui::chrome::strip_button("new-tab", Icon::Plus, cx)
         .ml(px(4.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .cursor_pointer()
-        .hover(|s| s.bg(p.hover))
-        .child(icon(Icon::Plus, 14., p.fg_dim))
         .tooltip(ui::tip_for("New tab here", "new_tab", cx))
         .on_click(cx.listener(|this, _, w, cx| {
             let cwd = this
@@ -229,9 +227,7 @@ pub fn render(
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_herdr(cx))),
             )
         })
-        .when(divider, |d| {
-            d.child(div().w(px(1.)).h(px(14.)).mx(px(6.)).bg(p.line_strong))
-        })
+        .when(divider, |d| d.child(ui::chrome::strip_divider(cx)))
         .when(split, |d| {
             d.child(
                 ui::icon_button("tb-split", Icon::SplitRight, false, cx)
@@ -326,8 +322,7 @@ pub fn render(
         .child(tabs)
         .when(overflow, |d| {
             d.child(
-                ui::icon_button("tab-overflow", Icon::ChevronDown, false, cx)
-                    .occlude()
+                ui::chrome::strip_button("tab-overflow", Icon::ChevronDown, cx)
                     .tooltip(tip("All tabs", "show_overview", &overrides))
                     .on_click(cx.listener(|ws, _, w, cx| ws.toggle_overview(w, cx))),
             )
@@ -365,16 +360,17 @@ fn tip(
 
 /// One tab: status dot / badge, name, pane count, activity, close. Used by
 /// the title bar and by the vertical tab list.
-pub fn tab_element(
+fn tab_element(
     ws: &Workspace,
     i: usize,
+    parts: super::TitleParts,
     vertical: bool,
     cx: &mut Context<Workspace>,
 ) -> gpui::AnyElement {
     let p = ui::palette(cx);
     let tab = &ws.tabs[i];
     let active = i == ws.active;
-    let parts = ws.tab_title_parts(tab, cx);
+
     let pane = tab.focused_pane();
     // Hover card: the full picture behind a short title.
     let tip = pane.as_ref().map(|pv| {
@@ -419,11 +415,10 @@ pub fn tab_element(
         },
         None => (None, None),
     };
-    let panes = tab.root.leaves().len();
+    let leaves = tab.root.leaves();
+    let panes = leaves.len();
     // Busiest pane wins: a command printing beats one running quietly.
-    let busy = tab
-        .root
-        .leaves()
+    let busy = leaves
         .iter()
         .map(|p| p.read(cx).terminal.read(cx).busy())
         .max_by_key(|b| match b {
@@ -442,9 +437,7 @@ pub fn tab_element(
         }
     };
     // The furthest-behind report: the tab fills when everything's done.
-    let progress = tab
-        .root
-        .leaves()
+    let progress = leaves
         .iter()
         .filter_map(|p| {
             let t = p.read(cx).terminal.read(cx);
@@ -458,43 +451,9 @@ pub fn tab_element(
     let activity = tab.activity || tab.bell;
     let done = tab.done;
     let tab_bc = tab.broadcast && panes > 1;
-    div()
-        .id(SharedString::from(format!("tab-{tab_id}")))
-        .occlude()
-        .group("tab")
-        .relative()
-        .when(!vertical, |d| {
-            d.h(px(24.))
-                .min_w(px(TAB_MIN_W))
-                .max_w(px(200.))
-                .flex_shrink()
-        })
-        .when(vertical, |d| d.h(px(28.)).w_full())
-        .pl(px(10.))
-        .pr(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(7.))
-        .border_1()
-        .text_size(px(12.))
-        .cursor_pointer()
-        .when(active, |d| {
-            d.bg(p.panel_2)
-                .border_color(p.line_strong)
-                .text_color(p.fg)
-                .shadow(vec![gpui::BoxShadow {
-                    color: p.shadow.opacity(0.45),
-                    offset: gpui::point(px(0.), px(1.)),
-                    blur_radius: px(4.),
-                    spread_radius: px(0.),
-                }])
-        })
-        .when(!active, |d| {
-            d.border_color(gpui::transparent_black())
-                .text_color(p.fg_dim)
-                .hover(|s| s.bg(p.hover).text_color(p.fg_muted))
-        })
+    ui::chrome::tab(SharedString::from(format!("tab-{tab_id}")), active, cx)
+        // The tab column: taller rows, the column's full width.
+        .when(vertical, |d| d.h(px(28.)).w_full().max_w_full())
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |this, _, w, cx| {
@@ -543,7 +502,7 @@ pub fn tab_element(
         )
         .when(
             dot.is_none() && badge.is_none() && busy == Busy::Idle,
-            |d| d.child(icon(glyph, 12., if active { p.accent } else { p.fg_faint })),
+            |d| d.child(ui::chrome::tab_icon(glyph, active, cx)),
         )
         .when_some(badge, |d, b| d.child(ui::protocol_badge(b, cx)))
         .child(
@@ -602,9 +561,22 @@ pub fn tab_element(
         .when(panes > 1 && !tab_bc, |d| {
             d.child(
                 div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(15.))
+                    .min_w(px(15.))
+                    .px(px(3.))
+                    .rounded(px(4.))
+                    .bg(if active {
+                        p.accent.opacity(0.14)
+                    } else {
+                        p.hover
+                    })
                     .text_size(px(10.5))
                     .font_family(ui::mono_font(cx))
-                    .text_color(p.fg_faint)
+                    .text_color(if active { p.accent } else { p.fg_dim })
                     .child(format!("{panes}")),
             )
         })
@@ -620,26 +592,19 @@ pub fn tab_element(
             d.child(div().size(px(6.)).rounded(px(3.)).bg(p.accent))
         })
         .child(
-            div()
-                .id(SharedString::from(format!("tab-close-{tab_id}")))
-                .size(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(4.))
-                .invisible()
-                .when(active, |d| d.visible())
-                .group_hover("tab", |s| s.visible())
-                .hover(|s| s.bg(p.hover))
-                .child(icon(Icon::Close, 12., p.fg_dim))
-                .tooltip(ui::tip_for("Close tab", "close_tab", cx))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
-                        this.request_close_tab(ix, w, cx);
-                    }
-                })),
+            ui::chrome::tab_close(
+                SharedString::from(format!("tab-close-{tab_id}")),
+                active,
+                false,
+                cx,
+            )
+            .tooltip(ui::tip_for("Close tab", "close_tab", cx))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, w, cx| {
+                if let Some(ix) = this.tabs.iter().position(|t| t.id == tab_id) {
+                    this.request_close_tab(ix, w, cx);
+                }
+            })),
         )
         // No tip over an open menu.
         .when_some(tip.filter(|_| !univrs_ui::menu::is_open(ws)), |d, tip| {
@@ -653,14 +618,14 @@ pub fn tab_column(ws: &Workspace, cx: &mut Context<Workspace>) -> gpui::AnyEleme
     let p = ui::palette(cx);
     let a = cx.global::<AppState>().settings.appearance.clone();
     let margin = if a.pane_gap >= 0.5 {
-        a.pane_gap + 2.0
+        ui::chrome::Spacing::of(a.pane_gap).gap
     } else {
         0.0
     };
     let on_right = a.sidebar_side == "right";
     let mut list = div().flex().flex_col().gap(px(2.));
-    for i in 0..ws.tabs.len() {
-        list = list.child(tab_element(ws, i, true, cx));
+    for (i, parts) in ws.tab_labels(cx).into_iter().enumerate() {
+        list = list.child(tab_element(ws, i, parts, true, cx));
     }
     div()
         .id("tab-column")

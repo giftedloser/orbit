@@ -33,6 +33,20 @@ pub enum Dir {
 }
 
 impl PaneNode {
+    pub fn find(&self, id: EntityId) -> Option<&Entity<TerminalView>> {
+        match self {
+            Self::Leaf(pane) => (pane.entity_id() == id).then_some(pane),
+            Self::Split { children, .. } => children.iter().find_map(|c| c.find(id)),
+        }
+    }
+
+    pub fn first(&self) -> Option<&Entity<TerminalView>> {
+        match self {
+            Self::Leaf(pane) => Some(pane),
+            Self::Split { children, .. } => children.first()?.first(),
+        }
+    }
+
     pub fn leaves(&self) -> Vec<Entity<TerminalView>> {
         let mut out = Vec::new();
         self.collect(&mut out);
@@ -123,7 +137,7 @@ impl PaneNode {
             i
         };
         let pair = ratios[d] + ratios[d + 1];
-        let new = (ratios[d] + dir * step).clamp(0.05, pair - 0.05);
+        let new = clamp_split(ratios[d] + dir * step, pair);
         ratios[d] = new;
         ratios[d + 1] = pair - new;
         true
@@ -275,6 +289,26 @@ impl PaneNode {
             let n = children.len() as f32;
             ratios.iter_mut().for_each(|r| *r = 1.0 / n);
             children.iter_mut().for_each(|c| c.equalize());
+        }
+    }
+}
+
+/// Adjacent narrow panes can share less than 10% of a large split.
+/// Avoid an inverted clamp range and keep both panes reachable.
+pub(super) fn clamp_split(proposed: f32, pair: f32) -> f32 {
+    let min = 0.05_f32.min(pair * 0.25);
+    proposed.clamp(min, pair - min)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tiny_splits_cannot_invert_or_disappear() {
+        for pair in [0.002, 0.09, 0.1, 0.25, 1.] {
+            for request in [-1., 0., 0.5, 2.] {
+                let result = super::clamp_split(request, pair);
+                assert!(result > 0. && result < pair);
+            }
         }
     }
 }

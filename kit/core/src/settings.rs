@@ -54,6 +54,11 @@ impl Default for DropdownSettings {
 #[serde(default)]
 pub struct Appearance {
     pub theme: String,
+    /// Follow the system's light or dark appearance with the two themes
+    /// below. Picking a theme turns it off.
+    pub follow_system: bool,
+    pub light_theme: String,
+    pub dark_theme: String,
     /// Optional accent override, e.g. `"#7aa2f7"`. Empty = theme accent.
     pub accent: Option<Rgb>,
     pub terminal_font: String,
@@ -97,6 +102,9 @@ pub struct Appearance {
     pub backdrop: String,
     /// How much of the backdrop shows through, 0.05 to 0.8.
     pub backdrop_strength: f32,
+    /// Sparse animated details above the cached scene, only while active.
+    #[serde(default)]
+    pub backdrop_motion: bool,
     /// Title-bar buttons to hide: scripts, hosts, split, broadcast,
     /// palette, settings.
     pub hidden_buttons: Vec<String>,
@@ -160,12 +168,15 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: "Orbit".into(),
+            follow_system: false,
+            light_theme: "Orbit Light".into(),
+            dark_theme: "Orbit".into(),
             accent: None,
             terminal_font: "Geist Mono".into(),
             terminal_font_size: 12.5,
             line_height: 1.35,
             ui_font: "Geist".into(),
-            ui_font_size: 12.0,
+            ui_font_size: 12.5,
             display_font: "Geist Serif".into(),
             padding_x: 10.0,
             padding_y: 6.0,
@@ -185,6 +196,7 @@ impl Default for Appearance {
             library_open: String::new(),
             backdrop: "theme".into(),
             backdrop_strength: 0.25,
+            backdrop_motion: false,
             hidden_buttons: Vec::new(),
             bold_is_bright: false,
             pane_gap: 6.0,
@@ -246,7 +258,7 @@ impl Settings {
         self.dropdown.height = self.dropdown.height.clamp(0.2, 1.0);
         let a = &mut self.appearance;
         a.terminal_font_size = a.terminal_font_size.clamp(7.0, 48.0);
-        a.ui_font_size = a.ui_font_size.clamp(10.0, 18.0);
+        a.ui_font_size = a.ui_font_size.clamp(10.0, 16.0);
         a.line_height = a.line_height.clamp(1.0, 2.2);
         a.padding_x = a.padding_x.clamp(0.0, 64.0);
         a.padding_y = a.padding_y.clamp(0.0, 64.0);

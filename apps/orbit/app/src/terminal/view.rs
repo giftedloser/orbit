@@ -68,6 +68,14 @@ pub struct TerminalView {
     blink_epoch: usize,
     preedit: Option<String>,
     selecting: bool,
+    /// The view is scrolling by itself under a selection dragged past its
+    /// top or bottom.
+    edge_scrolling: bool,
+    /// When this pane was last drawn: one no longer on screen can't be
+    /// told its drag ended.
+    pub(super) painted: Instant,
+    /// The button a program in this pane was told is down.
+    mouse_held: Vec<u8>,
     scroll_accum: f32,
     pub search_query: Option<String>,
     pub search_matches: Vec<(GridPoint, GridPoint)>,
@@ -110,27 +118,7 @@ pub struct TerminalView {
     fail_marks: (Option<u64>, Vec<i32>),
     /// Cursor glide: where it was drawn last, and the move in progress.
     pub glide: Glide,
-    /// This pane's slice of the backdrop scene, and the one being painted.
-    backdrop: Option<(
-        crate::ui::backdrop::Look,
-        crate::ui::backdrop::Slice,
-        std::sync::Arc<gpui::RenderImage>,
-    )>,
-    backdrop_pending: Option<(crate::ui::backdrop::Look, crate::ui::backdrop::Slice)>,
-    /// Pictures replaced since the last paint, still held by the GPU atlas
-    /// until dropped there (each is a full pane of pixels).
-    backdrop_retired: Vec<std::sync::Arc<gpui::RenderImage>>,
-    /// The window this pane paints in, so a closed pane's pictures can be
-    /// freed from that window's atlas.
-    backdrop_window: Option<gpui::WindowId>,
-    /// The picture asked for, and since when: a new one waits until the
-    /// theme has settled, so arrowing through themes doesn't paint each.
-    backdrop_want: Option<(crate::ui::backdrop::Look, Instant)>,
-    /// Bumped per request, so renders that were overtaken (arrowing through
-    /// themes) skip their work.
-    backdrop_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// A change of picture: the old one dims out, the new one rises in.
-    backdrop_fade: BackdropFade,
+    backdrop: super::backdrop::WindowBackdrop,
     /// Collapsed blocks, in lines counted from the top of history (those
     /// don't shift as output scrolls); empty and free when nothing's folded.
     folds: Vec<marks::Fold>,
@@ -235,6 +223,9 @@ fn paint_bell(
 /// How long the selection takes to flash before it clears.
 const COPY_FLASH_MS: u64 = 260;
 
+/// How often a selection held past the edge scrolls.
+const EDGE_SCROLL_MS: u64 = 40;
+
 impl Glide {
     const MS: f32 = 70.0;
     const COMET_MS: u64 = 150;
@@ -333,7 +324,8 @@ fn link_modifier_held(m: &Modifiers) -> bool {
 }
 
 impl TerminalView {
-    pub fn with_terminal(
+    pub(crate) fn with_terminal(
+        backdrop: super::backdrop::WindowBackdrop,
         terminal: Entity<Terminal>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -381,6 +373,9 @@ impl TerminalView {
             blink_epoch: 0,
             preedit: None,
             selecting: false,
+            edge_scrolling: false,
+            painted: Instant::now(),
+            mouse_held: Vec::new(),
             scroll_accum: 0.0,
             search_query: None,
             search_matches: vec![],
@@ -390,13 +385,7 @@ impl TerminalView {
             link_modifier: false,
             last_mouse: None,
             custom_title: None,
-            backdrop: None,
-            backdrop_pending: None,
-            backdrop_retired: Vec::new(),
-            backdrop_window: None,
-            backdrop_want: None,
-            backdrop_gen: Default::default(),
-            backdrop_fade: BackdropFade::Still,
+            backdrop,
             in_split: false,
             touched: false,
             selected_block: None,
@@ -578,166 +567,6 @@ impl TerminalView {
             );
         }
         (None, false)
-    }
-
-    /// The backdrop behind this pane's text: its slice of the window-wide
-    /// scene, made off the UI thread. The last slice stands in meanwhile.
-    fn backdrop_layer(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        use crate::ui::backdrop::{self, Look, Slice};
-        let here = window.window_handle().window_id();
-        self.backdrop_window = Some(here);
-        for old in self.backdrop_retired.drain(..) {
-            let _ = window.drop_image(old);
-        }
-        // Pictures left by panes that closed in this window.
-        if let Ok(mut orphans) = ORPHANED_BACKDROPS.lock() {
-            orphans.retain(|(w, img)| {
-                if *w == here {
-                    let _ = window.drop_image(img.clone());
-                    false
-                } else {
-                    true
-                }
-            });
-        }
-        let state = cx.global::<AppState>();
-        let Some(look) = Look::new(&state.settings.appearance.backdrop, &state.theme) else {
-            // Turned off: let go of the last picture too.
-            if let Some((.., old)) = self.backdrop.take() {
-                let _ = window.drop_image(old);
-            }
-            return None;
-        };
-        let b = self.layout.bounds;
-        let s = window.scale_factor();
-        let view = window.viewport_size();
-        let dev = |v: Pixels| (f32::from(v) * s).round().max(0.0) as u32;
-        let slice = Slice {
-            window: (dev(view.width), dev(view.height)),
-            origin: (dev(b.origin.x), dev(b.origin.y)),
-            size: (dev(b.size.width), dev(b.size.height)),
-        };
-        let fresh = self
-            .backdrop
-            .as_ref()
-            .is_some_and(|(sc, sl, _)| *sc == look && *sl == slice);
-        // Bounds come from painting; a pane laid out since its last render
-        // looks again on the next frame.
-        let painted = self.layout.bounds;
-        cx.on_next_frame(window, move |v, _, cx| {
-            if v.layout.bounds != painted {
-                cx.notify();
-            }
-        });
-        // A different picture (not just a new size) waits to settle.
-        const SETTLE: Duration = Duration::from_millis(150);
-        let since = match self.backdrop_want {
-            Some((l, t)) if l == look => t,
-            _ => {
-                let now = Instant::now();
-                self.backdrop_want = Some((look, now));
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor()
-                        .timer(SETTLE + Duration::from_millis(5))
-                        .await;
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                })
-                .detach();
-                now
-            }
-        };
-        let settled =
-            since.elapsed() >= SETTLE || self.backdrop.as_ref().is_none_or(|(l, ..)| *l == look);
-        if !fresh
-            && settled
-            && slice.size.0 > 0
-            && slice.size.1 > 0
-            && self.backdrop_pending != Some((look, slice))
-        {
-            // Screenshot runs draw it on the spot: their window may not
-            // draw again once a background render finishes.
-            if std::env::var_os("ORBIT_SNAPSHOT").is_some() {
-                if let Some(img) = backdrop::image(look, slice) {
-                    if let Some((.., old)) = self.backdrop.replace((look, slice, img)) {
-                        self.backdrop_retired.push(old);
-                    }
-                }
-            } else {
-                self.backdrop_pending = Some((look, slice));
-                use std::sync::atomic::Ordering::Relaxed;
-                let gen = self.backdrop_gen.clone();
-                let mine = gen.fetch_add(1, Relaxed) + 1;
-                cx.spawn(async move |this, cx| {
-                    let img = cx
-                        .background_executor()
-                        .spawn(async move {
-                            if gen.load(Relaxed) != mine {
-                                return None;
-                            }
-                            backdrop::image(look, slice)
-                        })
-                        .await;
-                    let _ = this.update(cx, |v, cx| {
-                        if v.backdrop_pending == Some((look, slice)) {
-                            v.backdrop_pending = None;
-                            // A new picture, not just a new size: let it rise in.
-                            if v.backdrop.as_ref().is_some_and(|(l, ..)| *l != look) {
-                                let from = v.backdrop_fade.level();
-                                v.backdrop_fade = BackdropFade::Rising(Instant::now(), from);
-                            }
-                            if let Some(img) = img {
-                                if let Some((.., old)) = v.backdrop.replace((look, slice, img)) {
-                                    v.backdrop_retired.push(old);
-                                }
-                            }
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
-            }
-        }
-        // After a theme change the old picture dims out while the new one
-        // is made, then the new one rises in.
-        if self.backdrop.as_ref().is_some_and(|(l, ..)| *l != look)
-            && !matches!(self.backdrop_fade, BackdropFade::Dimming(_))
-        {
-            self.backdrop_fade = BackdropFade::Dimming(Instant::now());
-        }
-        let img = self.backdrop.as_ref().map(|(.., i)| i.clone())?;
-        let hidden = if fx::still() {
-            0.0
-        } else {
-            self.backdrop_fade.level()
-        };
-        if self.backdrop_fade.moving() {
-            window.request_animation_frame();
-        } else if matches!(self.backdrop_fade, BackdropFade::Rising(..)) {
-            self.backdrop_fade = BackdropFade::Still;
-        }
-        let p = &state.palette;
-        let strength = state.settings.appearance.backdrop_strength * (1.0 - hidden);
-        let cover = p.terminal.alpha(1.0 - strength);
-        let radius = px(crate::ui::pane_radius(&state.settings.appearance));
-        Some(
-            gpui::canvas(
-                |_, _, _| (),
-                move |b, _, window, _| {
-                    let _ =
-                        window.paint_image(b, gpui::Corners::all(radius), img.clone(), 0, false);
-                    window.paint_quad(gpui::fill(b, cover).corner_radii(radius));
-                },
-            )
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .into_any_element(),
-        )
     }
 
     /// The grid size, shown in the middle of the pane as it changes.
@@ -1054,7 +883,6 @@ impl TerminalView {
         }
         let prompts: Vec<i32> = found.iter().map(|(l, m)| l - m.up as i32).collect();
         let last = *prompts.last().unwrap();
-        let off = term.grid().display_offset() as i32;
         let lines = term.lines() as i32;
         // The final prompt is just the idle command line unless something runs.
         let reference = self.selected_block.unwrap_or(if up {
@@ -1079,10 +907,8 @@ impl TerminalView {
             Some(p) => {
                 self.selected_block = Some(p);
                 self.land(p);
-                let top = -off;
-                if p < top || p > top + lines - 1 {
-                    scroll_to_prompt(&mut term, p);
-                }
+                let end = prompts.iter().find(|&&n| n > p).map_or(lines, |n| *n) - 1;
+                show_block(&mut term, p, end);
             }
             None if !up => {
                 self.selected_block = None;
@@ -1362,10 +1188,10 @@ impl TerminalView {
         let mut term = term_arc.lock();
         let found = marks::all_markers(&term);
         let last_line = term.lines() as i32 - 1;
-        let failed: Vec<i32> = marks::blocks(&term, &found, last_line, &shell)
+        let failed: Vec<(i32, i32)> = marks::blocks(&term, &found, last_line, &shell)
             .iter()
             .filter(|b| matches!(b.status, Status::Failed(_)))
-            .map(|b| b.prompt)
+            .map(|b| (b.prompt, b.end))
             .collect();
         if failed.is_empty() {
             drop(term);
@@ -1376,11 +1202,11 @@ impl TerminalView {
             .selected_block
             .unwrap_or(if up { i32::MAX } else { i32::MIN });
         let target = if up {
-            failed.iter().rev().find(|&&p| p < reference)
+            failed.iter().rev().find(|(p, _)| *p < reference)
         } else {
-            failed.iter().find(|&&p| p > reference)
+            failed.iter().find(|(p, _)| *p > reference)
         };
-        let Some(&p) = target else {
+        let Some(&(p, end)) = target else {
             drop(term);
             cx.emit(PaneEvent::Toast(
                 if up {
@@ -1394,11 +1220,7 @@ impl TerminalView {
         };
         self.selected_block = Some(p);
         self.land(p);
-        let off = term.grid().display_offset() as i32;
-        let lines = term.lines() as i32;
-        if p < -off || p > -off + lines - 1 {
-            scroll_to_prompt(&mut term, p);
-        }
+        show_block(&mut term, p, end);
         drop(term);
         cx.notify();
     }
@@ -1908,12 +1730,11 @@ impl TerminalView {
         let (point, side, row, col) = self.grid_point(ev.position, cx);
 
         if let Some(mode) = self.mouse_mode(ev.modifiers.shift, cx) {
-            let button = match ev.button {
-                MouseButton::Left => 0,
-                MouseButton::Middle => 1,
-                MouseButton::Right => 2,
-                _ => return,
+            let Some(button) = button_code(ev.button) else {
+                return;
             };
+            self.mouse_held.retain(|b| *b != button);
+            self.mouse_held.push(button);
             self.report_mouse(button, true, false, &ev.modifiers, row, col, mode, cx);
             return;
         }
@@ -1952,21 +1773,18 @@ impl TerminalView {
             }
         }
         self.selecting = true;
+        // A copy still flashing would clear this selection when it ends.
+        self.copy_flash = None;
         cx.notify();
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.last_mouse = Some(ev.position);
-        if self.map_drag {
-            if ev.pressed_button == Some(MouseButton::Left) {
-                self.map_scrub(ev.position.y, cx);
-            } else {
-                self.map_drag = false;
-            }
+        // `drag_move` has these, wherever the pointer goes.
+        if self.map_drag || self.selecting || !self.mouse_held.is_empty() {
             return;
         }
-        // A selection dragged to the edge stays a selection.
-        if !self.selecting && self.map_pointer(ev.position, cx) {
+        if self.map_pointer(ev.position, cx) {
             if self.link_tip.take().is_some() {
                 cx.notify();
             }
@@ -1982,35 +1800,108 @@ impl TerminalView {
             cx.notify();
         }
 
-        let (point, side, row, col) = self.grid_point(ev.position, cx);
         if let Some(mode) = self.mouse_mode(ev.modifiers.shift, cx) {
-            if ev.pressed_button.is_some() && mode.intersects(Mode::MOUSE_DRAG | Mode::MOUSE_MOTION)
-            {
-                let button = match ev.pressed_button {
-                    Some(MouseButton::Middle) => 1,
-                    Some(MouseButton::Right) => 2,
-                    _ => 0,
-                };
-                self.report_mouse(button, true, true, &ev.modifiers, row, col, mode, cx);
-            } else if mode.contains(Mode::MOUSE_MOTION) {
+            if ev.pressed_button.is_none() && mode.contains(Mode::MOUSE_MOTION) {
+                let (_, _, row, col) = self.grid_point(ev.position, cx);
                 self.report_mouse(3, true, true, &ev.modifiers, row, col, mode, cx);
             }
+        }
+    }
+
+    /// The pointer moved with a drag that began in this pane. The pane's own
+    /// mouse handler only hears moves over the pane; this hears them all.
+    pub(super) fn drag_move(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
+        if self.map_drag {
+            if ev.pressed_button == Some(MouseButton::Left) {
+                self.map_scrub(ev.position.y, cx);
+            } else {
+                self.map_drag = false;
+            }
+        } else if let Some(&button) = self.mouse_held.last() {
+            let mode = self.terminal.read(cx).mode();
+            if ev.pressed_button.is_none() {
+                self.mouse_held.clear();
+            } else if mode.intersects(Mode::MOUSE_DRAG | Mode::MOUSE_MOTION) {
+                let (_, _, row, col) = self.grid_point(ev.position, cx);
+                self.report_mouse(button, true, true, &ev.modifiers, row, col, mode, cx);
+            }
+        } else if self.selecting {
+            if ev.pressed_button != Some(MouseButton::Left) {
+                self.end_selection(cx);
+                return;
+            }
+            self.last_mouse = Some(ev.position);
+            self.extend_selection(cx);
+            self.scroll_past_edge(cx);
+        }
+    }
+
+    /// Bring the moving end of the selection to the pointer.
+    fn extend_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(pos) = self.last_mouse else { return };
+        let (point, side, _, _) = self.grid_point(pos, cx);
+        if let Some(sel) = self.terminal.read(cx).term.lock().selection.as_mut() {
+            sel.update(point, side);
+        }
+        cx.notify();
+    }
+
+    /// Keep scrolling while a selection is held past the top or bottom, even
+    /// with the pointer still: faster the further out it is.
+    fn scroll_past_edge(&mut self, cx: &mut Context<Self>) {
+        let out = |v: &Self| v.last_mouse.map_or(0, |pos| v.layout.lines_past(pos.y));
+        if self.edge_scrolling || out(self) == 0 {
             return;
         }
-        if self.selecting && ev.pressed_button == Some(MouseButton::Left) {
-            // Auto-scroll when dragging past the edges.
-            let b = self.layout.bounds;
-            let t = self.terminal.read(cx);
-            if ev.position.y < b.top() {
-                t.scroll(Scroll::Delta(1));
-            } else if ev.position.y > b.bottom() {
-                t.scroll(Scroll::Delta(-1));
+        self.edge_scrolling = true;
+        cx.spawn(async move |this, cx| loop {
+            let more = this.update(cx, |v, cx| {
+                let lines = out(v);
+                if v.painted.elapsed() > Duration::from_secs(1) {
+                    v.selecting = false;
+                }
+                if !v.selecting || lines == 0 {
+                    v.edge_scrolling = false;
+                    return false;
+                }
+                cx.notify();
+                let before = v.terminal.read(cx).display_offset();
+                v.terminal.read(cx).scroll(Scroll::Delta(lines));
+                v.skip_folds(lines > 0, cx);
+                if v.terminal.read(cx).display_offset() != before {
+                    let folds = v.current_folds(cx);
+                    v.sync_rows(&folds, cx);
+                    v.extend_selection(cx);
+                }
+                true
+            });
+            if !matches!(more, Ok(true)) {
+                break;
             }
-            if let Some(sel) = t.term.lock().selection.as_mut() {
-                sel.update(point, side);
-            }
-            cx.notify();
+            cx.background_executor()
+                .timer(Duration::from_millis(EDGE_SCROLL_MS))
+                .await;
+        })
+        .detach();
+    }
+
+    /// The button came up: keep what was selected, or drop an empty one.
+    fn end_selection(&mut self, cx: &mut Context<Self>) {
+        self.selecting = false;
+        let term_arc = self.terminal.read(cx).term.clone();
+        let mut term = term_arc.lock();
+        // A plain click (no drag) leaves an empty selection: clear it.
+        if term.selection.as_ref().is_some_and(|s| s.is_empty()) {
+            term.selection = None;
         }
+        let copy_on_select = cx.global::<AppState>().settings.terminal.copy_on_select;
+        if copy_on_select {
+            if let Some(text) = term.selection_to_string().filter(|s| !s.is_empty()) {
+                drop(term);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        }
+        cx.notify();
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -2019,35 +1910,24 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        let (_, _, row, col) = self.grid_point(ev.position, cx);
-        if let Some(mode) = self.mouse_mode(ev.modifiers.shift, cx) {
-            let button = match ev.button {
-                MouseButton::Left => 0,
-                MouseButton::Middle => 1,
-                MouseButton::Right => 2,
-                _ => return,
-            };
-            self.report_mouse(button, false, false, &ev.modifiers, row, col, mode, cx);
+        if ev.button == MouseButton::Left && self.selecting {
+            self.end_selection(cx);
             return;
         }
-        if ev.button == MouseButton::Left && self.selecting {
-            self.selecting = false;
-            let term_arc = self.terminal.read(cx).term.clone();
-            let mut term = term_arc.lock();
-            // A plain click (no drag) leaves an empty selection: clear it.
-            if term.selection.as_ref().is_some_and(|s| s.is_empty()) {
-                term.selection = None;
+        // A program only hears about a release if it heard the press: clicks
+        // elsewhere in the window end up here too.
+        let held =
+            button_code(ev.button).and_then(|code| self.mouse_held.iter().position(|b| *b == code));
+        let mode = self.terminal.read(cx).mode();
+        if let Some(at) = held {
+            let button = self.mouse_held.remove(at);
+            if mode.intersects(Mode::MOUSE_MODE) {
+                let (_, _, row, col) = self.grid_point(ev.position, cx);
+                self.report_mouse(button, false, false, &ev.modifiers, row, col, mode, cx);
             }
-            let copy_on_select = cx.global::<AppState>().settings.terminal.copy_on_select;
-            if copy_on_select {
-                if let Some(text) = term.selection_to_string().filter(|s| !s.is_empty()) {
-                    drop(term);
-                    cx.write_to_clipboard(ClipboardItem::new_string(text));
-                }
-            }
-            cx.notify();
+            return;
         }
-        if ev.button == MouseButton::Middle {
+        if ev.button == MouseButton::Middle && self.mouse_mode(ev.modifiers.shift, cx).is_none() {
             self.paste_text(cx);
         }
     }
@@ -2097,6 +1977,9 @@ impl TerminalView {
                 || mode.contains(Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL));
         if precise && !app_wants_wheel && !mode.contains(Mode::ALT_SCREEN) {
             self.scroll_by_pixels(f32::from(delta.y), cx);
+            if self.selecting {
+                self.extend_selection(cx);
+            }
             return;
         }
         self.scroll_accum += f32::from(delta.y) / f32::from(line_h);
@@ -2126,6 +2009,9 @@ impl TerminalView {
         } else {
             self.terminal.read(cx).scroll(Scroll::Delta(lines));
             self.skip_folds(lines > 0, cx);
+            if self.selecting {
+                self.extend_selection(cx);
+            }
             cx.notify();
         }
     }
@@ -2640,6 +2526,38 @@ fn scroll_to_prompt(term: &mut orbit_vt::Term, p: i32) {
     term.scroll_display(Scroll::Delta(new_off - off));
 }
 
+/// A mouse button as programs that ask for the mouse number them.
+fn button_code(button: MouseButton) -> Option<u8> {
+    match button {
+        MouseButton::Left => Some(0),
+        MouseButton::Middle => Some(1),
+        MouseButton::Right => Some(2),
+        _ => None,
+    }
+}
+
+/// Scroll just enough to show the block from prompt `p` to line `end`: all
+/// of it when it fits, else from its prompt.
+fn show_block(term: &mut orbit_vt::Term, p: i32, end: i32) {
+    let off = term.grid().display_offset() as i32;
+    let by = block_scroll(p, end, -off, term.lines() as i32);
+    if by == i32::MIN {
+        scroll_to_prompt(term, p);
+    } else if by > 0 {
+        term.scroll_display(Scroll::Delta(-by));
+    }
+}
+
+/// Lines to move down so a block shows, with `top` the first of `lines` on
+/// screen: 0 when it already does, `i32::MIN` when its prompt is out of view.
+fn block_scroll(p: i32, end: i32, top: i32, lines: i32) -> i32 {
+    if p < top || p > top + lines - 1 {
+        return i32::MIN;
+    }
+    // Never past its prompt, which keeps a line above it.
+    (end - (top + lines - 1)).min(p - top - 1).max(0)
+}
+
 /// "New output" pill: shown when output arrives while you read history.
 fn new_output_pill(cx: &mut Context<TerminalView>) -> gpui::AnyElement {
     let p = crate::ui::palette(cx);
@@ -2981,43 +2899,6 @@ fn find_block(
     .copied()
 }
 
-/// How hidden a pane's backdrop is while its picture changes.
-#[derive(Clone, Copy)]
-enum BackdropFade {
-    Still,
-    /// The old picture going (since when).
-    Dimming(Instant),
-    /// The new one arriving (since when, and how hidden it started).
-    Rising(Instant, f32),
-}
-
-impl BackdropFade {
-    const DIM_MS: f32 = 160.0;
-    const RISE_MS: f32 = 360.0;
-
-    /// 0 shows the picture fully, 1 hides it.
-    fn level(self) -> f32 {
-        match self {
-            BackdropFade::Still => 0.0,
-            BackdropFade::Dimming(at) => {
-                (at.elapsed().as_secs_f32() * 1000.0 / Self::DIM_MS).min(1.0)
-            }
-            BackdropFade::Rising(at, from) => {
-                let t = (at.elapsed().as_secs_f32() * 1000.0 / Self::RISE_MS).min(1.0);
-                from * (1.0 - t * t * (3.0 - 2.0 * t))
-            }
-        }
-    }
-
-    fn moving(self) -> bool {
-        match self {
-            BackdropFade::Still => false,
-            BackdropFade::Dimming(at) => at.elapsed().as_secs_f32() * 1000.0 < Self::DIM_MS,
-            BackdropFade::Rising(at, _) => at.elapsed().as_secs_f32() * 1000.0 < Self::RISE_MS,
-        }
-    }
-}
-
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let folds = self.current_folds(cx);
@@ -3095,7 +2976,7 @@ impl Render for TerminalView {
             .bottom_0()
             .w(px(MAP_W))
         });
-        let backdrop = self.backdrop_layer(window, cx);
+        let backdrop = self.backdrop.layer(cx);
         let map_held = self.map_hover || self.map_drag;
         let (size_hud, hud_moving) = self.size_hud(cx);
         moving |= hud_moving;
@@ -3236,21 +3117,40 @@ impl Render for TerminalView {
     }
 }
 
-/// Backdrop pictures of panes that closed, waiting for a pane of the same
-/// window to free them from the GPU atlas (dropping one doesn't).
-static ORPHANED_BACKDROPS: std::sync::Mutex<
-    Vec<(gpui::WindowId, std::sync::Arc<gpui::RenderImage>)>,
-> = std::sync::Mutex::new(Vec::new());
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Drop for TerminalView {
-    fn drop(&mut self) {
-        let Some(w) = self.backdrop_window else {
-            return;
+    #[test]
+    fn a_picked_block_scrolls_into_view() {
+        // On screen: lines 0 to 23.
+        assert_eq!(block_scroll(5, 10, 0, 24), 0);
+        // Its output runs on below: bring up as much as is missing.
+        assert_eq!(block_scroll(20, 27, 0, 24), 4);
+        // Longer than the screen: the prompt stays, one line from the top.
+        assert_eq!(block_scroll(20, 90, 0, 24), 19);
+        assert_eq!(block_scroll(0, 90, 0, 24), 0);
+        // The prompt itself is out of view, above or below.
+        assert_eq!(block_scroll(-3, 10, 0, 24), i32::MIN);
+        assert_eq!(block_scroll(24, 30, 0, 24), i32::MIN);
+    }
+
+    #[test]
+    fn a_selection_past_the_edge_scrolls() {
+        let l = GridLayout {
+            origin: gpui::point(px(10.), px(100.)),
+            line_h: px(20.),
+            lines: 10,
+            cols: 80,
+            ..Default::default()
         };
-        let mut images = std::mem::take(&mut self.backdrop_retired);
-        images.extend(self.backdrop.take().map(|(.., i)| i));
-        if let Ok(mut orphans) = ORPHANED_BACKDROPS.lock() {
-            orphans.extend(images.into_iter().map(|i| (w, i)));
-        }
+        assert_eq!(l.lines_past(px(100.)), 0);
+        assert_eq!(l.lines_past(px(299.)), 0);
+        // Above is back in time, below is forward; further out is faster.
+        assert_eq!(l.lines_past(px(99.)), 1);
+        assert_eq!(l.lines_past(px(50.)), 3);
+        assert_eq!(l.lines_past(px(300.)), -1);
+        assert_eq!(l.lines_past(px(5000.)), -10);
+        assert_eq!(GridLayout::default().lines_past(px(5.)), 0);
     }
 }
